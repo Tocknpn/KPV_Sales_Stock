@@ -7,7 +7,6 @@ import { ribbonHtml, dailyColumnsHtml, barTrack, attachTips, bandFill, BAR_COLOR
 import { fmtBaht, fmtInt, fmtLak, escapeHtml, SHOW_VALUE, reorderChip } from "../util.js";
 import { t, tf, productName } from "../i18n.js";
 import { skuLabel } from "../sku-groups.js";
-import { isManager } from "../session.js";
 import { skeletonDashboard } from "../skeleton.js";
 import { loadExecutive, execFiltersHtml, bindExecFilters } from "./exec-data.js";
 
@@ -202,7 +201,7 @@ function decisionsHtml(d) {
       </ul>
       <div class="flex flex-wrap gap-2 border-t border-hairline p-3">
         <button data-go="decide" class="btn-secondary flex-1 py-2 text-xs">${esc(tf("exec.seeAll", { n: total }))}</button>
-        ${act > 0 && isManager(state.user) ? `<button data-go="documents" class="btn-primary flex-1 py-2 text-xs">${t("exec.makeProposal")}</button>` : ""}
+        ${act > 0 ? `<button data-go="documents" class="btn-primary flex-1 py-2 text-xs">${t("exec.makeProposal")}</button>` : ""}
       </div>
     </div>`
         : ""

@@ -395,6 +395,19 @@ export function buildCalendarMonth(monthDates: string[], desks: Desk[], days: De
   });
 }
 
+// A received proposal: "full" when every ordered line got at least what was
+// asked, else "part" (with how many lines came short).
+export function receiptOf(status: string | null, rows: { qty: number | null; received_qty?: number | null }[]) {
+  if (status !== "received") return { receipt: null, receivedQty: null, shortLines: 0 };
+  const ordered = rows.filter((r) => Number(r.qty ?? 0) > 0);
+  const shortLines = ordered.filter((r) => Number(r.received_qty ?? 0) < Number(r.qty)).length;
+  return {
+    receipt: shortLines === 0 ? ("full" as const) : ("part" as const),
+    receivedQty: round2(ordered.reduce((s, r) => s + Number(r.received_qty ?? 0), 0)),
+    shortLines,
+  };
+}
+
 export function enrichDocuments(docs: DocumentRecord[], branches: Branch[], desks: Desk[]) {
   const branchById = new Map(branches.map((b) => [b.branch_id, b]));
   const deskById = new Map(desks.map((d) => [d.desk_id, d]));
@@ -411,6 +424,7 @@ export function enrichDocuments(docs: DocumentRecord[], branches: Branch[], desk
       // Ordered lines only: a proposal lists every SKU on the case, ordered or not.
       skuCount: rows.filter((r) => Number(r.qty ?? 0) > 0).length,
       totalQty: round2(rows.reduce((s, r) => s + Number(r.qty ?? 0), 0)),
+      ...receiptOf(doc.status, rows),
     };
   });
 }

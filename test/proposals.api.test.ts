@@ -1,6 +1,7 @@
-// Reorder proposals (decided 2026-11-19): managers create and edit, staff
-// view; several cases saved together share a group; one live proposal per
-// case per day; the balance follows the day's step.
+// Reorder proposals (decided 2026-11-19, flow changed 2026-11-27): staff or
+// the Sales Sup send; the Sales Sup approves and records what arrived;
+// several cases saved together share a group; one live proposal per case per
+// day; the balance follows the day's step.
 import { beforeEach, describe, expect, it } from "vitest";
 import { freshApp, call, asStaff, asAdmin, asManager, TODAY, YESTERDAY, TOMORROW } from "./helpers";
 
@@ -12,17 +13,78 @@ const rowsOf = (qty: number) => [
 ];
 
 describe("reorder proposals", () => {
-  it("staff cannot create, edit or delete; they can list and print", async () => {
+  it("staff send proposals for their own branch and change only their own pending ones", async () => {
     const staff = await asStaff("B-MM");
     const manager = await asManager("B-MM");
-    expect((await call(staff, "POST", "/documents/proposals", { branchId: "B-MM", cases: [{ deskId: "MM-D01", rows: rowsOf(1) }] })).status).toBe(403);
-    expect((await call(staff, "POST", "/documents", { branchId: "B-MM", deskId: "MM-D01", title: "x", rows: rowsOf(1) })).status).toBe(403);
-    const made = (await call(manager, "POST", "/documents/proposals", { branchId: "B-MM", cases: [{ deskId: "MM-D01", rows: rowsOf(1) }] })).json;
-    const id = made.documents[0].id;
+    const mine = await call(staff, "POST", "/documents/proposals", { branchId: "B-MM", cases: [{ deskId: "MM-D01", rows: rowsOf(1) }] });
+    expect(mine.status).toBe(200);
+    const myId = mine.json.documents[0].id;
+    expect(mine.json.documents[0].status).toBe("pending");
+    expect((await call(staff, "POST", "/documents/proposals", { branchId: "B-VTC", cases: [{ deskId: "VTC-D01", rows: rowsOf(1) }] })).status).toBe(403);
+    expect((await call(staff, "PUT", `/documents/${myId}`, { rows: rowsOf(2) })).status).toBe(200);
+
+    // Someone else's proposal: view and print only.
+    const theirs = (await call(manager, "POST", "/documents/proposals", { branchId: "B-MM", cases: [{ deskId: "MM-D02", rows: rowsOf(1) }] })).json;
+    const id = theirs.documents[0].id;
     expect((await call(staff, "PUT", `/documents/${id}`, { rows: rowsOf(2) })).status).toBe(403);
     expect((await call(staff, "DELETE", `/documents/${id}`)).status).toBe(403);
     expect((await call(staff, "GET", "/documents")).json.documents.map((d: any) => d.id)).toContain(id);
     expect((await call(staff, "GET", `/documents/${id}/print`)).status).toBe(200);
+
+    // "Mine" lists only what this account sent.
+    const listed = (await call(staff, "GET", "/documents?kind=proposal&mine=1")).json.documents.map((d: any) => d.id);
+    expect(listed).toEqual([myId]);
+    expect((await call(staff, "DELETE", `/documents/${myId}`)).status).toBe(200);
+  });
+
+  it("the Sales Sup decides and records what arrived; staff only watch the status", async () => {
+    const staff = await asStaff("B-MM");
+    const sup = await asManager("B-MM");
+    const otherBranch = await asStaff("B-VTC");
+    const doc = (
+      await call(staff, "POST", "/documents/proposals", {
+        branchId: "B-MM",
+        cases: [{ deskId: "MM-D01", rows: [{ sku_id: "GB-001", item: "Gold bar", qty: 10 }, { sku_id: "GB-002", item: "Gold bar 2", qty: 4 }, { sku_id: "NK-011", item: "Necklace", qty: null }] }],
+      })
+    ).json.documents[0];
+    expect((await call(staff, "POST", `/documents/${doc.id}/decision`, { decision: "approved" })).status).toBe(403);
+    expect((await call(otherBranch, "DELETE", `/documents/${doc.id}`)).status).toBe(403);
+    // Nothing is received before it is approved.
+    expect((await call(sup, "POST", `/documents/${doc.id}/receive`, { rows: [] })).json.code).toBe("NOT_APPROVED");
+    expect((await call(sup, "POST", `/documents/${doc.id}/decision`, { decision: "approved" })).status).toBe(200);
+    expect((await call(staff, "POST", `/documents/${doc.id}/receive`, { rows: [] })).status).toBe(403);
+
+    const [a, b] = doc.rows;
+    const part = await call(sup, "POST", `/documents/${doc.id}/receive`, { rows: [{ id: a.id, received_qty: 10 }, { id: b.id, received_qty: 2 }] });
+    expect(part.status).toBe(200);
+    expect(part.json.status).toBe("received");
+    expect(part.json.receipt).toBe("part");
+    expect(part.json.shortLines).toBe(1);
+    expect(part.json.receivedQty).toBe(12);
+    expect(part.json.received_by).toBeTruthy();
+    // The line that was not ordered stays empty.
+    expect(part.json.rows[2].received_qty).toBeNull();
+
+    // The rest came later: the Sales Sup corrects it.
+    const rows = part.json.rows;
+    const full = await call(sup, "POST", `/documents/${doc.id}/receive`, { rows: [{ id: rows[1].id, received_qty: 4 }] });
+    expect(full.json.receipt).toBe("full");
+    expect(full.json.receivedQty).toBe(14);
+
+    const counts = (await call(staff, "GET", "/documents?kind=proposal")).json.counts;
+    expect(counts.received).toBe(1);
+    // A received proposal frees the case for a new one the same day.
+    expect((await call(staff, "POST", "/documents/proposals", { branchId: "B-MM", cases: [{ deskId: "MM-D01", rows: rowsOf(1) }] })).status).toBe(200);
+  });
+
+  it("a rejection carries its reason", async () => {
+    const staff = await asStaff("B-MM");
+    const sup = await asManager("B-MM");
+    const doc = (await call(staff, "POST", "/documents/proposals", { branchId: "B-MM", cases: [{ deskId: "MM-D01", rows: rowsOf(1) }] })).json.documents[0];
+    expect((await call(sup, "POST", `/documents/${doc.id}/decision`, { decision: "rejected", note: "ສະຕັອກຍັງພໍ" })).status).toBe(200);
+    const listed = (await call(staff, "GET", "/documents?kind=proposal&status=rejected")).json.documents;
+    expect(listed[0].decision_note).toBe("ສະຕັອກຍັງພໍ");
+    expect((await call(sup, "POST", `/documents/${doc.id}/receive`, { rows: [] })).json.code).toBe("NOT_APPROVED");
   });
 
   it("several cases: one proposal each, own numbers, shared group, merged print", async () => {

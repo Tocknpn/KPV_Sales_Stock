@@ -113,7 +113,8 @@ export const api = {
   proposalTaken: (branchId, date) => request(`/documents/proposal-taken?${query({ branchId, date })}`),
   proposalSource: (deskId, date) => request(`/documents/proposal-source?${query({ deskId, date })}`),
   documentsPrintHtml: async (params) => (await send(`/documents/print?${query(params)}`)).text(),
-  decideDocument: (id, decision) => post(`/documents/${id}/decision`, { decision }),
+  decideDocument: (id, decision, note) => post(`/documents/${id}/decision`, { decision, note }),
+  receiveDocument: (id, rows) => post(`/documents/${encodeURIComponent(id)}/receive`, { rows }),
   deleteDocument: (id) => request(`/documents/${id}`, { method: "DELETE" }),
   documentPrintHtml: async (id) => (await send(`/documents/${id}/print`)).text(),
 

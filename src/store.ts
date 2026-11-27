@@ -110,6 +110,8 @@ export interface DocumentFilter {
   dateFrom?: string;
   dateTo?: string;
   createdBy?: string;
+  // "Mine": the account that sent it.
+  createdByAccount?: string;
   groupId?: string;
   kind?: DocumentKind;
   status?: ProposalStatus;
@@ -789,6 +791,7 @@ export class DemoStore implements Store {
       if (filter.dateFrom && d.doc_date < filter.dateFrom) return false;
       if (filter.dateTo && d.doc_date > filter.dateTo) return false;
       if (filter.createdBy && d.created_by !== filter.createdBy) return false;
+      if (filter.createdByAccount && d.created_by_account !== filter.createdByAccount) return false;
       if (filter.groupId && d.group_id !== filter.groupId) return false;
       if (filter.kind && d.kind !== filter.kind) return false;
       if (filter.status && d.status !== filter.status) return false;
@@ -1564,6 +1567,7 @@ class SupabaseStore implements Store {
     if (filter.dateFrom) q.push(`doc_date=gte.${filter.dateFrom}`);
     if (filter.dateTo) q.push(`doc_date=lte.${filter.dateTo}`);
     if (filter.createdBy) q.push(`created_by=eq.${enc(filter.createdBy)}`);
+    if (filter.createdByAccount) q.push(`created_by_account=eq.${enc(filter.createdByAccount)}`);
     if (filter.groupId) q.push(`group_id=eq.${enc(filter.groupId)}`);
     if (filter.kind) q.push(`kind=eq.${filter.kind}`);
     if (filter.status) q.push(`status=eq.${filter.status}`);

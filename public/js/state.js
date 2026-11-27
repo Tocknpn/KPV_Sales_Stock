@@ -20,7 +20,8 @@ export const state = {
   user: null, // { accountId, displayName, role, branchId }
   view: "stock",
   stock: { date: null, branch: null, filter: "all" },
-  documents: { branch: null, desk: null, dateFrom: null, dateTo: null, createdBy: null, page: 1, view: getStoredDocView() },
+  // status: null = all, or pending / approved / received / rejected. mine: null = staff default (on).
+  documents: { branch: null, desk: null, dateFrom: null, dateTo: null, createdBy: null, status: null, mine: null, page: 1, view: getStoredDocView() },
   report: { period: null, branch: null, desk: null, q: "", view: "cards", tab: "position", posFilter: "all", search: "", sort: {} },
   // Executive dashboard + the report's position / stock-out / case tabs share one period and branch.
   exec: { days: 30, branch: null, top: 5, where: "branch" },

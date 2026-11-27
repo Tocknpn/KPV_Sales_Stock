@@ -231,10 +231,14 @@ export interface DocumentRow {
   note: string | null;
   // Reorder proposals: the stock the manager saw when ordering.
   balance?: number | null;
+  // Pieces that actually arrived, entered by the Sales Sup (null = not yet).
+  received_qty?: number | null;
 }
 
 export type DocumentKind = "document" | "proposal";
-export type ProposalStatus = "pending" | "approved" | "rejected";
+// pending -> approved / rejected (Sales Sup or admin) -> received (Sales Sup
+// enters what arrived; all or part is read from the rows' received_qty).
+export type ProposalStatus = "pending" | "approved" | "rejected" | "received";
 
 export interface DocumentRecord {
   id: string;
@@ -251,6 +255,12 @@ export interface DocumentRecord {
   status: ProposalStatus | null;
   decided_by: string | null;
   decided_at: string | null;
+  // Why a proposal was rejected (shown to whoever sent it).
+  decision_note?: string | null;
+  received_by?: string | null;
+  received_at?: string | null;
+  // The account that sent it: staff edit or delete their own pending proposal.
+  created_by_account?: string | null;
   // Proposals saved together (several cases at once) share a group id.
   group_id?: string | null;
   rows?: DocumentRow[];

@@ -1,5 +1,7 @@
-// Documents = reorder proposals. A branch manager (own branch) or an admin
-// creates and edits them from the "+" button; staff only view and print.
+// Documents = reorder proposals (flow decided 2026-11-27). Anyone of the
+// branch sends one from the "+" button; the Sales Sup approves or rejects it,
+// then enters the pieces that arrived. Everyone tracks where each proposal
+// stands: Sent -> Approved -> Received (all / part), with status tabs.
 // One proposal per case per day; several cases saved together share a group
 // and print as one PDF, each case on its own pages.
 import { api, openDocumentPrint, openPrintTab, fillPrintTabMany, openGroupPrint } from "../api.js";
@@ -15,7 +17,12 @@ import { renderSkuPickerInto } from "./sku-picker.js";
 const PAGE_SIZE = 20;
 const CHEVRON = `<svg class="h-3 w-3 shrink-0 text-gray-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M6 9l6 6 6-6"/></svg>`;
 
-const canEdit = () => isManager(state.user);
+// Everyone of a branch sends proposals; the Sales Sup (or an admin) decides
+// and records what arrived.
+const canCreate = () => Boolean(state.user);
+const isSup = () => isManager(state.user);
+// Staff land on their own proposals; the Sales Sup and admin on everything.
+const mineOn = () => (state.documents.mine ?? !isSup()) === true;
 const round2 = (n) => Math.round(n * 100) / 100;
 
 function addDays(iso, n) {
@@ -40,11 +47,11 @@ export function unmountDocuments() {
 }
 
 // ---------------------------------------------------------------------------
-// The "+" button: managers only, floating above the bottom nav.
+// The "+" button: everyone, floating above the bottom nav.
 // ---------------------------------------------------------------------------
 function renderFab() {
   let host = document.getElementById("fab-new-proposal");
-  if (!canEdit()) {
+  if (!canCreate()) {
     host?.remove();
     return;
   }
@@ -102,6 +109,16 @@ function renderTopbar() {
       ${filterButton("date-select", dateRangeLabel(), !!(f.dateFrom || f.dateTo))}
       ${filterButton("creator-select", f.createdBy ?? t("documents.filterByCreator"), !!f.createdBy)}
     </div>
+    <div class="-mx-4 mt-2 flex items-center gap-1.5 px-4">
+      <button id="mine-toggle" role="switch" aria-checked="${mineOn()}" class="flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-[11px] font-bold ${
+        mineOn() ? "border-brand-600 bg-brand-600 text-white" : "border-hairline bg-white text-gray-700"
+      }">
+        <span class="flex h-3.5 w-3.5 items-center justify-center rounded-full ${mineOn() ? "bg-white text-brand-600" : "border-[1.5px] border-gray-400"}">${mineOn() ? CHECK_ICON : ""}</span>
+        ${t("documents.mine")}
+      </button>
+      <span class="h-5 w-px shrink-0 bg-hairline"></span>
+      <div id="status-tabs" role="tablist" class="no-scrollbar -mr-4 flex min-w-0 flex-1 gap-1 overflow-x-auto pr-4">${statusTabsHtml()}</div>
+    </div>
   `;
 
   const changed = () => {
@@ -109,6 +126,13 @@ function renderTopbar() {
     renderTopbar();
     refreshDocuments();
   };
+
+  document.getElementById("mine-toggle").addEventListener("click", () => {
+    state.documents.mine = !mineOn();
+    state.documents.createdBy = null;
+    changed();
+  });
+  wireStatusTabs(changed);
 
   document.getElementById("branch-select").addEventListener("click", (e) => {
     const options = [{ label: t("documents.allBranches"), value: null }, ...state.meta.branches.map((b) => ({ label: branchName(b.branch_id), value: b.branch_id }))];
@@ -186,6 +210,8 @@ function renderTopbar() {
       options.map((o) => ({ ...o, selected: o.value === state.documents.createdBy })),
       (opt) => {
         state.documents.createdBy = opt.value;
+        // Picking a person replaces "Mine".
+        if (opt.value) state.documents.mine = false;
         changed();
       },
       { anchorEl }
@@ -215,24 +241,124 @@ function applyViewToggleStyles() {
 
 let lastData = { documents: [], total: 0, page: 1, pageSize: PAGE_SIZE };
 
-const STATUS_STYLE = {
-  pending: "bg-warning-bg text-warning",
-  approved: "bg-success-bg text-success",
+// ---------------------------------------------------------------------------
+// Where a proposal stands. One "phase" drives the pill, the tracker and the
+// line that says what happens next.
+//   pending  -> sent, waiting for the Sales Sup
+//   approved -> approved, waiting for the gold
+//   full     -> received, every line complete
+//   part     -> received, some lines short
+//   rejected -> not approved
+// ---------------------------------------------------------------------------
+const CHECK_ICON = `<svg class="h-2.5 w-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="4"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>`;
+const CROSS_ICON = `<svg class="h-2.5 w-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="4"><path stroke-linecap="round" d="M7 7l10 10M17 7L7 17"/></svg>`;
+const DOT_ICON = `<span class="h-1.5 w-1.5 rounded-full bg-current"></span>`;
+
+const TABS = [null, "pending", "approved", "received", "rejected"];
+
+function phaseOf(doc) {
+  if (doc.status === "received") return doc.receipt === "part" ? "part" : "full";
+  return doc.status ?? null;
+}
+
+const PILL = {
+  pending: "bg-gray-100 text-gray-700",
+  approved: "bg-brand-50 text-brand-700",
+  full: "bg-success-bg text-success",
+  part: "bg-warning-bg text-warning",
   rejected: "bg-danger-bg text-danger",
 };
 
 function statusChip(doc) {
-  if (!doc.status) return "";
-  return `<span class="status-pill shrink-0 ${STATUS_STYLE[doc.status]}">${t(`documents.status.${doc.status}`)}</span>`;
+  const phase = phaseOf(doc);
+  if (!phase) return "";
+  return `<span class="status-pill shrink-0 px-2 py-0.5 text-[11px] font-bold ${PILL[phase]}">${t(`documents.phase.${phase}`)}</span>`;
+}
+
+// Three steps — Sent · Approved · Received — as one segmented bar with labels.
+// done = brand, waiting = pale brand, not yet = gray; a rejection or a short
+// receipt colors its own step.
+function trackerSteps(doc) {
+  const phase = phaseOf(doc);
+  const step = (label, tone) => ({ label, tone });
+  const sent = step(t("documents.step.sent"), "done");
+  if (phase === "pending") return [sent, step(t("documents.step.approve"), "now"), step(t("documents.step.receive"), "later")];
+  if (phase === "rejected") return [sent, step(t("documents.phase.rejected"), "bad"), step(t("documents.step.receive"), "off")];
+  if (phase === "approved") return [sent, step(t("documents.step.approved"), "done"), step(t("documents.step.receive"), "now")];
+  if (phase === "part") return [sent, step(t("documents.step.approved"), "done"), step(tf("documents.receivedOf", { got: fmtInt(doc.receivedQty ?? 0), of: fmtInt(doc.totalQty ?? 0) }), "short")];
+  return [sent, step(t("documents.step.approved"), "done"), step(t("documents.phase.full"), "good")];
+}
+
+const BAR = { done: "bg-brand-600", now: "bg-brand-200", later: "bg-gray-200", off: "bg-gray-100", bad: "bg-danger", short: "bg-amber-500", good: "bg-success" };
+const LABEL = { done: "text-gray-700", now: "text-brand-700", later: "text-gray-400", off: "text-gray-300", bad: "text-danger", short: "text-warning", good: "text-success" };
+
+function trackerHtml(doc) {
+  if (doc.kind !== "proposal" || !doc.status) return "";
+  return `
+    <ol class="mt-2 grid grid-cols-3 gap-1" aria-label="${escapeHtml(t(`documents.phase.${phaseOf(doc)}`))}">
+      ${trackerSteps(doc)
+        .map(
+          (s) => `
+        <li class="min-w-0">
+          <span class="block h-1 rounded-full ${BAR[s.tone]}"></span>
+          <span class="mt-1 block truncate text-[10px] font-bold ${LABEL[s.tone]}">${escapeHtml(s.label)}</span>
+        </li>`
+        )
+        .join("")}
+    </ol>`;
+}
+
+function statusTabsHtml() {
+  const counts = lastData.counts ?? {};
+  return TABS.map((s) => {
+    const on = (state.documents.status ?? null) === s;
+    const n = s ? counts[s] : null;
+    // "To approve" is the Sales Sup's to-do: its count stays red while anything waits.
+    const urgent = s === "pending" && isSup() && n > 0;
+    return `<button role="tab" aria-selected="${on}" data-status-tab="${s ?? ""}" class="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1.5 text-[11px] font-bold ${
+      on ? "bg-gray-900 text-white" : "text-gray-600 active:bg-gray-100"
+    }">${t(s ? `documents.tab.${s}` : "documents.tab.all")}${
+      n != null && n > 0
+        ? `<span class="min-w-[18px] rounded-full px-1 text-center text-[10px] tabular-nums ${on ? "bg-white/20 text-white" : urgent ? "bg-danger text-white" : "bg-gray-100 text-gray-600"}">${fmtInt(n)}</span>`
+        : ""
+    }</button>`;
+  }).join("");
+}
+
+function wireStatusTabs(changed) {
+  const host = document.getElementById("status-tabs");
+  if (!host) return;
+  host.querySelectorAll("[data-status-tab]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      state.documents.status = btn.dataset.statusTab || null;
+      changed();
+    })
+  );
+  host.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
+// Repaints only the tabs (their counts arrive with the list).
+function paintStatusTabs() {
+  const host = document.getElementById("status-tabs");
+  if (!host) return;
+  host.innerHTML = statusTabsHtml();
+  wireStatusTabs(() => {
+    state.documents.page = 1;
+    renderTopbar();
+    refreshDocuments();
+  });
 }
 
 function deskLabelOf(doc) {
   return doc.desk_id ? ` · ${escapeHtml(doc.desk_name ? `${doc.desk_id} ${doc.desk_name}` : doc.desk_id)}` : "";
 }
 
-// A manager edits or deletes a pending proposal of their branch; an admin deletes anything.
-const mayEditDoc = (doc) => canEdit() && doc.kind === "proposal" && doc.status === "pending";
+const isMine = (doc) => Boolean(doc.created_by_account) && doc.created_by_account === state.user?.accountId;
+// The Sales Sup edits or deletes any pending proposal of the branch; staff their own; an admin deletes anything.
+const mayEditDoc = (doc) => doc.kind === "proposal" && doc.status === "pending" && (isSup() || isMine(doc));
 const mayDeleteDoc = (doc) => isAdmin(state.user) || mayEditDoc(doc);
+const mayDecide = (doc) => isSup() && doc.kind === "proposal" && doc.status === "pending";
+const mayReceive = (doc) => isSup() && doc.kind === "proposal" && (doc.status === "approved" || doc.status === "received");
 
 async function refreshDocuments() {
   const root = document.getElementById("view-root");
@@ -244,11 +370,16 @@ async function refreshDocuments() {
     dateFrom: f.dateFrom,
     dateTo: f.dateTo,
     createdBy: f.createdBy,
+    mine: mineOn() ? 1 : undefined,
+    status: f.status,
     page: f.page,
     pageSize: PAGE_SIZE,
   });
   lastData = data;
-  if (state.view === "documents" && !document.getElementById("proposal-back")) renderList(data);
+  if (state.view === "documents" && !document.getElementById("proposal-back")) {
+    paintStatusTabs();
+    renderList(data);
+  }
 }
 
 function totalsLine(d) {
@@ -266,7 +397,8 @@ function renderList(data) {
   `;
   const listEl = document.getElementById("doc-list");
   if (data.documents.length === 0) {
-    listEl.innerHTML = `<div class="card py-10 text-center text-sm text-gray-600">${t("documents.noDocuments")}</div>`;
+    const s = state.documents.status;
+    listEl.innerHTML = `<div class="card px-6 py-10 text-center text-sm text-gray-600">${t(s ? `documents.empty.${s}` : mineOn() ? "documents.empty.mine" : "documents.noDocuments")}</div>`;
   } else if (state.documents.view === "table") {
     renderTable(listEl, data.documents);
   } else {
@@ -294,10 +426,12 @@ function renderCards(listEl, docs) {
         </div>
         ${statusChip(d)}
       </div>
-      <div class="mt-1.5 text-[11px] text-gray-600">${escapeHtml(branchName(d.branch_id))}${deskLabelOf(d)} · ${fmtDate(d.doc_date)} · ${escapeHtml(d.created_by)}</div>
+      <div class="mt-1 text-[11px] text-gray-600">${escapeHtml(branchName(d.branch_id))}${deskLabelOf(d)} · ${fmtDate(d.doc_date)}</div>
+      ${trackerHtml(d)}
+      ${d.status === "rejected" && d.decision_note ? `<p class="mt-1.5 truncate text-[11px] text-danger">${escapeHtml(d.decision_note)}</p>` : ""}
       <div class="mt-1.5 flex flex-wrap gap-x-3 text-[11px] text-gray-500">${totalsLine(d)}</div>
       <div class="mt-2 flex items-center justify-between gap-2 border-t border-hairline pt-2 text-[11px]">
-        <span class="text-gray-400">${fmtDateTime(d.created_at)}</span>
+        <span class="min-w-0 truncate text-gray-500">${escapeHtml(d.created_by)}${isMine(d) ? ` <span class="font-bold text-brand-700">· ${t("documents.mine")}</span>` : ""} · ${fmtDateTime(d.created_at)}</span>
         <span class="flex items-center gap-3">
           ${groupLink(d)}
           <button data-print="${d.id}" class="font-bold text-brand-600">${t("documents.printPdf")} ↗</button>
@@ -330,7 +464,9 @@ function renderTable(listEl, docs) {
           .map(
             (d) => `
           <tr data-doc="${d.id}" class="cursor-pointer">
-            <td class="whitespace-nowrap px-3 py-2 font-semibold text-gray-800">${escapeHtml(d.doc_no)} ${statusChip(d)}</td>
+            <td class="whitespace-nowrap px-3 py-2 font-semibold text-gray-800">${escapeHtml(d.doc_no)} ${statusChip(d)}${
+              d.status === "received" ? ` <span class="text-[10px] font-bold tabular-nums text-gray-500">${fmtInt(d.receivedQty ?? 0)}/${fmtInt(d.totalQty ?? 0)}</span>` : ""
+            }</td>
             <td class="whitespace-nowrap px-3 py-2 text-gray-600">${escapeHtml(d.desk_id ?? "—")}</td>
             <td class="whitespace-nowrap px-3 py-2 text-gray-500">${d.doc_date}</td>
             <td class="whitespace-nowrap px-3 py-2 text-gray-500">${escapeHtml(d.created_by)}</td>
@@ -416,47 +552,130 @@ function confirmDelete(id) {
   );
 }
 
+// What happens next, in one line, for whoever is looking.
+function nextLine(doc) {
+  const phase = phaseOf(doc);
+  if (phase === "pending") return isSup() ? t("documents.next.pendingSup") : t("documents.next.pending");
+  if (phase === "approved") return isSup() ? t("documents.next.approvedSup") : t("documents.next.approved");
+  if (phase === "part") return tf("documents.next.part", { n: doc.shortLines ?? 0 });
+  if (phase === "full") return t("documents.next.full");
+  if (phase === "rejected") return doc.decision_note ? tf("documents.next.rejectedWhy", { why: doc.decision_note }) : t("documents.next.rejected");
+  return "";
+}
+
+// Sent / Approved (or Rejected) / Received, each with who and when.
+function timelineHtml(doc) {
+  const phase = phaseOf(doc);
+  const item = (tone, label, who, when, last) => {
+    const ring = {
+      done: "bg-brand-600 text-white",
+      good: "bg-success text-white",
+      short: "bg-amber-500 text-white",
+      bad: "bg-danger text-white",
+      wait: "border-2 border-brand-200 bg-white text-brand-600",
+      later: "border-2 border-gray-200 bg-white text-gray-300",
+    }[tone];
+    const glyph = tone === "bad" ? CROSS_ICON : tone === "wait" || tone === "later" ? DOT_ICON : CHECK_ICON;
+    return `
+      <li class="relative flex gap-3 ${last ? "" : "pb-3"}">
+        ${last ? "" : `<span class="absolute left-[9px] top-5 h-[calc(100%-20px)] w-0.5 ${tone === "later" || tone === "wait" ? "bg-gray-200" : "bg-brand-200"}"></span>`}
+        <span class="relative z-[1] flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${ring}">${glyph}</span>
+        <div class="min-w-0 flex-1">
+          <div class="text-xs font-bold ${tone === "later" ? "text-gray-400" : "text-gray-900"}">${escapeHtml(label)}</div>
+          ${who ? `<div class="truncate text-[11px] text-gray-500">${escapeHtml(who)}${when ? ` · ${fmtDateTime(when)}` : ""}</div>` : ""}
+        </div>
+      </li>`;
+  };
+  const sent = item("done", t("documents.step.sent"), doc.created_by, doc.created_at, false);
+  let second;
+  let third;
+  if (phase === "pending") {
+    second = item("wait", t("documents.step.approveWait"), null, null, false);
+    third = item("later", t("documents.step.receive"), null, null, true);
+  } else if (phase === "rejected") {
+    second = item("bad", t("documents.phase.rejected"), doc.decided_by, doc.decided_at, true);
+    third = "";
+  } else {
+    second = item("done", t("documents.step.approved"), doc.decided_by, doc.decided_at, false);
+    if (phase === "approved") third = item("wait", t("documents.step.receiveWait"), null, null, true);
+    else
+      third = item(
+        phase === "part" ? "short" : "good",
+        phase === "part" ? tf("documents.receivedOf", { got: fmtInt(doc.receivedQty ?? 0), of: fmtInt(doc.totalQty ?? 0) }) : t("documents.phase.full"),
+        doc.received_by,
+        doc.received_at,
+        true
+      );
+  }
+  return `<ol class="rounded-xl border border-hairline px-3 py-3">${sent}${second}${third}</ol>`;
+}
+
 function openDocumentDetail(doc) {
+  const received = doc.status === "received";
   const ordered = doc.rows.filter((r) => Number(r.qty ?? 0) > 0);
   const rest = doc.rows.filter((r) => !(Number(r.qty ?? 0) > 0));
-  const rowHtml = (r, dim) => `
-        <div class="rounded-xl border border-hairline p-2.5 ${dim ? "opacity-60" : ""}">
+  const rowHtml = (r, dim) => {
+    const got = Number(r.received_qty ?? 0);
+    const short = received && !dim ? Math.max(0, Number(r.qty) - got) : 0;
+    return `
+        <div class="rounded-xl border p-2.5 ${short > 0 ? "border-amber-300 bg-warning-bg" : "border-hairline"} ${dim ? "opacity-60" : ""}">
           <div class="flex items-center justify-between gap-2">
             <span class="min-w-0 truncate text-xs font-bold text-gray-900" lang="lo">${escapeHtml(r.item)}</span>
-            <span class="shrink-0 text-xs font-extrabold text-gray-900">${r.qty ?? "—"}</span>
+            ${
+              received && !dim
+                ? `<span class="shrink-0 text-xs tabular-nums"><span class="text-gray-500">${t("documents.orderedShort")} ${fmtInt(Number(r.qty))} ·</span> <b class="${short > 0 ? "text-warning" : "text-success"}">${t("documents.gotShort")} ${fmtInt(got)}</b></span>`
+                : `<span class="shrink-0 text-xs font-extrabold tabular-nums text-gray-900">${r.qty ?? "—"}</span>`
+            }
           </div>
           <div class="mt-0.5 flex items-center justify-between gap-2 text-[11px] text-gray-500">
             <span class="min-w-0 truncate">${r.balance != null ? `${t("documents.colBalance")} ${r.balance} · ` : ""}${r.note ? escapeHtml(r.note) : ""}</span>
-            <span class="shrink-0">${r.weight_g ?? "—"} g</span>
+            <span class="shrink-0 ${short > 0 ? "font-bold text-warning" : ""}">${short > 0 ? tf("documents.shortBy", { n: fmtInt(short) }) : `${r.weight_g ?? "—"} g`}</span>
           </div>
         </div>`;
+  };
+  const phase = phaseOf(doc);
+  const primary = mayDecide(doc)
+    ? `<div class="flex gap-2.5">
+         <button id="reject-btn" class="btn-secondary flex-1 text-danger">${t("documents.reject")}</button>
+         <button id="approve-btn" class="btn-primary flex-[2]">${t("documents.approve")}</button>
+       </div>`
+    : mayReceive(doc)
+      ? `<button id="receive-btn" class="${doc.status === "approved" ? "btn-primary" : "btn-secondary"} w-full">${t(doc.status === "approved" ? "documents.recordReceived" : "documents.fixReceived")}</button>`
+      : "";
   openSheet(
     `
-    <div class="mb-1 text-[11px] text-gray-600">${escapeHtml(doc.doc_no)} · ${fmtDate(doc.doc_date)} · ${fmtDateTime(doc.created_at)}</div>
-    <div class="mb-2 text-xs text-gray-500">${escapeHtml(branchName(doc.branch_id))}${deskLabelOf(doc)} · ${t("documents.createdBy")} ${escapeHtml(doc.created_by)}</div>
-    <div class="mb-3 flex flex-wrap gap-x-3 text-[11px] text-gray-500">${totalsLine(doc)}</div>
+    <div class="mb-3 flex items-start justify-between gap-3">
+      <div class="min-w-0">
+        <div class="text-[11px] text-gray-600">${escapeHtml(doc.doc_no)} · ${fmtDate(doc.doc_date)}</div>
+        <div class="text-[11px] text-gray-500">${escapeHtml(branchName(doc.branch_id))}${deskLabelOf(doc)}</div>
+      </div>
+      ${statusChip(doc)}
+    </div>
     ${
-      doc.status
-        ? `<div class="mb-4 flex items-center gap-2">${statusChip(doc)}${
-            doc.decided_by ? `<span class="text-[11px] text-gray-500">${escapeHtml(doc.decided_by)} · ${fmtDateTime(doc.decided_at)}</span>` : ""
-          }</div>`
+      phase
+        ? `<p class="mb-2 text-sm font-semibold ${phase === "rejected" ? "text-danger" : phase === "part" ? "text-warning" : "text-gray-900"}">${escapeHtml(nextLine(doc))}</p>
+           ${timelineHtml(doc)}`
         : ""
     }
+    ${primary ? `<div class="mt-3">${primary}</div>` : ""}
+    <div class="mb-2 mt-5 flex items-baseline justify-between gap-2">
+      <h3 class="text-xs font-extrabold text-gray-900">${t("documents.linesOrdered")}</h3>
+      <span class="flex flex-wrap justify-end gap-x-3 text-[11px] text-gray-500">${totalsLine(doc)}</span>
+    </div>
     <div class="flex flex-col gap-2">
       ${ordered.map((r) => rowHtml(r, false)).join("")}
-      ${rest.map((r) => rowHtml(r, true)).join("")}
     </div>
-    ${doc.notes ? `<p class="mt-3 rounded-lg bg-gray-50 px-3 py-2 text-xs text-gray-500">${escapeHtml(doc.notes)}</p>` : ""}
     ${
-      doc.status === "pending" && isAdmin(state.user)
-        ? `<div class="mt-5 flex gap-2.5">
-             <button id="reject-btn" class="btn-secondary flex-1 border-danger/30 text-danger">${t("documents.reject")}</button>
-             <button id="approve-btn" class="btn-primary flex-1">${t("documents.approve")}</button>
-           </div>`
+      rest.length
+        ? `<details class="mt-2">
+             <summary class="cursor-pointer py-1 text-[11px] font-bold text-gray-500">${tf("documents.notOrderedN", { n: rest.length })}</summary>
+             <div class="mt-1 flex flex-col gap-2">${rest.map((r) => rowHtml(r, true)).join("")}</div>
+           </details>`
         : ""
     }
-    <div class="mt-3 flex flex-wrap gap-2.5 pb-2">
-      ${mayEditDoc(doc) ? `<button id="edit-btn" class="btn-primary flex-1">${t("documents.edit")}</button>` : ""}
+    ${doc.notes ? `<p class="mt-3 rounded-lg bg-gray-50 px-3 py-2 text-xs text-gray-500">${escapeHtml(doc.notes)}</p>` : ""}
+    <div class="mt-4 flex flex-wrap gap-2.5 pb-2">
+      ${mayEditDoc(doc) ? `<button id="edit-btn" class="btn-secondary flex-1">${t("documents.edit")}</button>` : ""}
       <button id="print-btn" class="btn-secondary flex-1">${t("documents.printPdf")}</button>
       ${doc.group_id && doc.group_size > 1 ? `<button id="print-group-btn" class="btn-secondary flex-1">${t("documents.printAll")}</button>` : ""}
       ${mayDeleteDoc(doc) ? `<button id="delete-btn" class="btn-secondary flex-1 text-danger">${t("documents.delete")}</button>` : ""}
@@ -475,14 +694,137 @@ function openDocumentDetail(doc) {
           closeSheet();
           confirmDelete(doc.id);
         });
-        const decide = async (decision) => {
-          await api.decideDocument(doc.id, decision);
-          closeSheet();
-          toast(t(`documents.status.${decision}`), "success");
-          refreshDocuments();
+        body.querySelector("#approve-btn")?.addEventListener("click", async (e) => {
+          e.currentTarget.disabled = true;
+          try {
+            await api.decideDocument(doc.id, "approved");
+            closeSheet();
+            toast(t("documents.approvedToast"), "success");
+            refreshDocuments();
+          } catch (err) {
+            e.currentTarget.disabled = false;
+            toast(err.message, "error");
+          }
+        });
+        body.querySelector("#reject-btn")?.addEventListener("click", () => openReject(doc));
+        body.querySelector("#receive-btn")?.addEventListener("click", () => openReceive(doc));
+      },
+    }
+  );
+}
+
+// Reject with an optional reason the sender will read.
+function openReject(doc) {
+  openSheet(
+    `
+    <label for="reject-why" class="mb-1 block text-xs font-bold text-gray-700">${t("documents.rejectWhy")}</label>
+    <textarea id="reject-why" rows="3" maxlength="300" placeholder="${t("documents.rejectWhyHint")}" class="input-filled mb-4 w-full text-sm"></textarea>
+    <div class="flex gap-2.5 pb-2">
+      <button id="reject-back" class="btn-secondary flex-1">${t("documents.cancel")}</button>
+      <button id="reject-go" class="btn-primary flex-1 bg-danger">${t("documents.reject")}</button>
+    </div>`,
+    {
+      title: `${t("documents.reject")} · ${doc.doc_no}`,
+      onMount: (body) => {
+        body.querySelector("#reject-why").focus();
+        body.querySelector("#reject-back").addEventListener("click", () => openDocumentDetail(doc));
+        body.querySelector("#reject-go").addEventListener("click", async (e) => {
+          e.currentTarget.disabled = true;
+          try {
+            await api.decideDocument(doc.id, "rejected", body.querySelector("#reject-why").value.trim() || undefined);
+            closeSheet();
+            toast(t("documents.rejectedToast"), "success");
+            refreshDocuments();
+          } catch (err) {
+            e.currentTarget.disabled = false;
+            toast(err.message, "error");
+          }
+        });
+      },
+    }
+  );
+}
+
+// The gold arrived: the Sales Sup types the pieces received per ordered line.
+// Every box starts at what was ordered (or what was entered before), so a
+// complete delivery is one tap on Save.
+function openReceive(doc) {
+  const lines = doc.rows
+    .filter((r) => Number(r.qty ?? 0) > 0)
+    .map((r) => ({ id: r.id, item: r.item, qty: Number(r.qty), got: r.received_qty != null ? Number(r.received_qty) : Number(r.qty) }));
+  const summary = () => {
+    const short = lines.filter((l) => l.got < l.qty).length;
+    const got = lines.reduce((s, l) => s + l.got, 0);
+    const of = lines.reduce((s, l) => s + l.qty, 0);
+    return short === 0
+      ? `<span class="text-success">${t("documents.phase.full")}</span> · ${tf("documents.receivedOf", { got: fmtInt(got), of: fmtInt(of) })}`
+      : `<span class="text-warning">${tf("documents.next.part", { n: short })}</span> · ${tf("documents.receivedOf", { got: fmtInt(got), of: fmtInt(of) })}`;
+  };
+  openSheet(
+    `
+    <p class="mb-3 text-[11px] text-gray-600">${t("documents.receiveIntro")}</p>
+    <div class="mb-2 flex items-center justify-between gap-2">
+      <span id="receive-summary" class="text-xs font-bold tabular-nums">${summary()}</span>
+      <button id="receive-all" type="button" class="shrink-0 rounded-full border border-hairline px-2.5 py-1 text-[11px] font-bold text-brand-700 active:bg-brand-50">${t("documents.receiveAll")}</button>
+    </div>
+    <div class="overflow-hidden rounded-xl border border-hairline">
+      <div class="grid grid-cols-[1fr_52px_76px] items-center gap-2 bg-gray-50 px-3 py-1.5 text-[10px] font-extrabold text-gray-500">
+        <span>${t("settings.skuColumn")}</span><span class="text-center">${t("documents.orderedShort")}</span><span class="text-center">${t("documents.gotShort")}</span>
+      </div>
+      ${lines
+        .map(
+          (l, i) => `
+        <label data-line="${i}" class="grid grid-cols-[1fr_52px_76px] items-center gap-2 border-t border-hairline px-3 py-2 ${l.got < l.qty ? "bg-warning-bg" : ""}">
+          <span class="min-w-0 truncate text-xs font-bold text-gray-900" lang="lo">${escapeHtml(l.item)}</span>
+          <span class="text-center text-xs font-semibold tabular-nums text-gray-500">${fmtInt(l.qty)}</span>
+          <input data-got="${i}" type="number" min="0" inputmode="numeric" value="${l.got}" aria-label="${escapeHtml(l.item)} · ${t("documents.gotShort")}"
+                 class="input-filled w-full py-1.5 text-center text-sm font-extrabold tabular-nums" />
+        </label>`
+        )
+        .join("")}
+    </div>
+    <div class="sticky -bottom-4 z-10 -mx-5 -mb-4 mt-4 flex gap-2.5 border-t border-hairline bg-white px-5 py-3">
+      <button id="receive-back" class="btn-secondary flex-1">${t("documents.cancel")}</button>
+      <button id="receive-save" class="btn-primary flex-[2]">${t("documents.receiveSave")}</button>
+    </div>`,
+    {
+      title: `${t("documents.recordReceived")} · ${doc.doc_no}`,
+      onMount: (body) => {
+        const paint = () => {
+          body.querySelector("#receive-summary").innerHTML = summary();
+          lines.forEach((l, i) => body.querySelector(`[data-line="${i}"]`).classList.toggle("bg-warning-bg", l.got < l.qty));
         };
-        body.querySelector("#approve-btn")?.addEventListener("click", () => decide("approved"));
-        body.querySelector("#reject-btn")?.addEventListener("click", () => decide("rejected"));
+        body.querySelectorAll("[data-got]").forEach((input) => {
+          input.addEventListener("focus", () => input.select());
+          input.addEventListener("input", () => {
+            const v = Number(input.value);
+            lines[Number(input.dataset.got)].got = Number.isFinite(v) && v >= 0 ? v : 0;
+            paint();
+          });
+        });
+        body.querySelector("#receive-all").addEventListener("click", () => {
+          lines.forEach((l, i) => {
+            l.got = l.qty;
+            body.querySelector(`[data-got="${i}"]`).value = l.qty;
+          });
+          paint();
+        });
+        body.querySelector("#receive-back").addEventListener("click", () => openDocumentDetail(doc));
+        body.querySelector("#receive-save").addEventListener("click", async (e) => {
+          e.currentTarget.disabled = true;
+          try {
+            const res = await api.receiveDocument(
+              doc.id,
+              lines.map((l) => ({ id: l.id, received_qty: l.got }))
+            );
+            closeSheet();
+            toast(t(res.receipt === "part" ? "documents.receivedPartToast" : "documents.receivedFullToast"), res.receipt === "part" ? "info" : "success");
+            refreshDocuments();
+          } catch (err) {
+            e.currentTarget.disabled = false;
+            toast(err.message, "error");
+          }
+        });
       },
     }
   );

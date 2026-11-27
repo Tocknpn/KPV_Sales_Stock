@@ -1,22 +1,27 @@
-// Documents and reorder proposals. A proposal carries an approval status
-// (pending -> approved / rejected, decided by an admin). Only a branch manager
-// (own branch) or an admin creates, edits or deletes proposals; staff view them.
+// Documents and reorder proposals (flow decided 2026-11-27):
+//   pending  -> anyone of the branch sends it (staff or Sales Sup);
+//   approved / rejected -> the branch's Sales Sup (or an admin) decides;
+//   received -> when the gold arrives the Sales Sup enters the pieces that
+//               came per line; "all" or "part" is read from those numbers.
+// Staff edit or delete only their own pending proposal; the Sales Sup any
+// pending one of the branch; an admin anything.
 // A manager may order several cases at once: one proposal per case, sharing a
 // group id. One live (pending or approved) proposal per case per day.
 // Mounted behind requireAuth in src/index.ts.
 import { storeFor, newRouter, readBody, HttpError, scopeBranch, requireDate, audit, type Ctx } from "../app";
-import { requireAdmin, requireManager, assertBranchAccess } from "../auth";
+import { requireManager, assertBranchAccess } from "../auth";
 import { businessDate, isValidDate } from "../time";
 import { enrichDocuments } from "../logic";
 import { renderDocumentSheets } from "../print/documentSheet";
 import { deskDetail } from "./stock";
 import { resolveParams } from "../replenishment";
 import type { Store, NewDocumentRow } from "../store";
-import type { DocumentRecord, SessionUser } from "../types";
+import type { DocumentRecord, ProposalStatus, SessionUser } from "../types";
 
 const r = newRouter();
 
-const LIVE: ("pending" | "approved")[] = ["pending", "approved"];
+const LIVE: ProposalStatus[] = ["pending", "approved"];
+const STATUSES: ProposalStatus[] = ["pending", "approved", "received", "rejected"];
 const MAX_CASES = 30;
 
 r.get("/documents", async (c) => {
@@ -30,23 +35,25 @@ r.get("/documents", async (c) => {
   const dateTo = q("dateTo");
   const page = Math.max(1, Math.floor(Number(q("page")) || 1));
   const pageSize = Math.min(100, Math.max(1, Math.floor(Number(q("pageSize")) || 20)));
-  const [{ rows, total }, branches, desks] = await Promise.all([
-    store.documents({
-      branchId: scopeBranch(user, q("branchId")),
-      deskId: q("deskId"),
-      date: isValidDate(date) ? date : undefined,
-      dateFrom: isValidDate(dateFrom) ? dateFrom : undefined,
-      dateTo: isValidDate(dateTo) ? dateTo : undefined,
-      createdBy: q("createdBy"),
-      groupId: q("groupId"),
-      kind: kind === "proposal" || kind === "document" ? kind : undefined,
-      status: status === "pending" || status === "approved" || status === "rejected" ? status : undefined,
-      page,
-      pageSize,
-    }),
+  const base = {
+    branchId: scopeBranch(user, q("branchId")),
+    deskId: q("deskId"),
+    date: isValidDate(date) ? date : undefined,
+    dateFrom: isValidDate(dateFrom) ? dateFrom : undefined,
+    dateTo: isValidDate(dateTo) ? dateTo : undefined,
+    createdBy: q("createdBy"),
+    createdByAccount: q("mine") === "1" ? user.accountId : undefined,
+    groupId: q("groupId"),
+    kind: kind === "proposal" || kind === "document" ? kind : undefined,
+  } as const;
+  const [{ rows, total }, branches, desks, countList] = await Promise.all([
+    store.documents({ ...base, status: STATUSES.includes(status as ProposalStatus) ? (status as ProposalStatus) : undefined, page, pageSize }),
     store.branches(),
     store.desks(),
+    // How many proposals sit in each status under the same filters (the status tabs).
+    Promise.all(STATUSES.map((s) => store.documents({ ...base, status: s, pageSize: 1 }).then((res) => [s, res.total] as const))),
   ]);
+  const counts = Object.fromEntries(countList) as Record<ProposalStatus, number>;
   // How many cases each listed proposal's group holds ("Group of 3 · Print all").
   const groupIds = [...new Set(rows.map((d) => d.group_id).filter((g): g is string => Boolean(g)))];
   const groupSizes = new Map<string, number>();
@@ -57,7 +64,7 @@ r.get("/documents", async (c) => {
     })
   );
   const documents = enrichDocuments(rows, branches, desks).map((d) => ({ ...d, group_size: d.group_id ? groupSizes.get(d.group_id) ?? 1 : 1 }));
-  return c.json({ documents, total, page, pageSize });
+  return c.json({ documents, total, page, pageSize, counts });
 });
 
 // The people who created documents in a branch (the "Created by" filter).
@@ -164,8 +171,15 @@ async function liveProposal(store: Store, deskId: string, date: string, exceptId
   return rows.find((d) => d.id !== exceptId) ?? null;
 }
 
+// The Sales Sup of the branch, or an admin: decides, records what arrived.
 function canManageBranch(user: SessionUser, branchId: string) {
   return (user.role === "admin" || user.role === "manager") && assertBranchAccess(user, branchId);
+}
+
+// Edits or deletes a pending proposal: the Sales Sup / admin, or whoever sent it.
+function canChangePending(user: SessionUser, doc: DocumentRecord) {
+  if (canManageBranch(user, doc.branch_id)) return true;
+  return assertBranchAccess(user, doc.branch_id) && Boolean(doc.created_by_account) && doc.created_by_account === user.accountId;
 }
 
 interface CaseInput {
@@ -182,7 +196,7 @@ async function createProposals(c: Ctx, body: Record<string, any>, cases: CaseInp
   const branchId = String(body.branchId ?? "");
   const [branches, desks] = await Promise.all([store.branches(), store.desks()]);
   if (!branches.some((b) => b.branch_id === branchId)) throw new HttpError(400, "Unknown branch", "BAD_BRANCH");
-  if (!canManageBranch(user, branchId)) throw new HttpError(403, "Only the branch manager or an admin creates proposals", "ROLE_DENIED");
+  if (!assertBranchAccess(user, branchId)) throw new HttpError(403, "Branch access denied", "BRANCH_DENIED");
   const today = businessDate(c.env);
   const date = requireDate(body.date, today);
   if (date > today) throw new HttpError(400, "A proposal cannot be dated in the future", "FUTURE_DATE");
@@ -221,6 +235,7 @@ async function createProposals(c: Ctx, body: Record<string, any>, cases: CaseInp
             branch_id: branchId,
             desk_id: k.deskId,
             created_by: user.displayName,
+            created_by_account: user.accountId,
             doc_date: date,
             notes: body.notes ? String(body.notes).slice(0, 1000) : null,
             kind: "proposal",
@@ -248,7 +263,7 @@ async function skuIdSet(store: Store) {
 }
 
 // One case (kept for older clients): same rules as the batch.
-r.post("/documents", requireManager, async (c) => {
+r.post("/documents", async (c) => {
   const body = await readBody(c);
   const skuIds = await skuIdSet(storeFor(c));
   const title = String(body.title ?? "").trim();
@@ -259,7 +274,7 @@ r.post("/documents", requireManager, async (c) => {
 });
 
 // Several cases at once: { branchId, date, notes?, cases: [{ deskId, title, rows }] }.
-r.post("/documents/proposals", requireManager, async (c) => {
+r.post("/documents/proposals", async (c) => {
   const body = await readBody(c);
   const skuIds = await skuIdSet(storeFor(c));
   const cases: CaseInput[] = (Array.isArray(body.cases) ? body.cases : []).map((k: Record<string, unknown>) => ({
@@ -271,13 +286,13 @@ r.post("/documents/proposals", requireManager, async (c) => {
 });
 
 // Edit a pending proposal: its title and rows (case and date stay).
-r.put("/documents/:id", requireManager, async (c) => {
+r.put("/documents/:id", async (c) => {
   const store = storeFor(c);
   const user = c.get("user");
   const body = await readBody(c);
   const doc = await store.getDocument(c.req.param("id") ?? "");
   if (!doc) throw new HttpError(404, "Document not found", "NOT_FOUND");
-  if (!canManageBranch(user, doc.branch_id)) throw new HttpError(403, "Branch access denied", "BRANCH_DENIED");
+  if (!canChangePending(user, doc)) throw new HttpError(403, "Only the sender or the Sales Sup edits this proposal", "ROLE_DENIED");
   if (doc.kind !== "proposal" || doc.status !== "pending") throw new HttpError(409, "Only a pending proposal can be edited", "NOT_EDITABLE");
   const rows = cleanRows(body.rows, await skuIdSet(store));
   if (!rows.some((row) => (row.qty ?? 0) > 0)) throw new HttpError(400, "Enter an order quantity", "PROPOSAL_EMPTY_CASE", { deskId: doc.desk_id });
@@ -292,8 +307,9 @@ r.put("/documents/:id", requireManager, async (c) => {
   return c.json(enrichDocuments([fresh ?? doc], branches, desks)[0]);
 });
 
-// Admin approves or rejects a pending purchase proposal.
-r.post("/documents/:id/decision", requireAdmin, async (c) => {
+// The branch's Sales Sup (or an admin) approves or rejects a pending proposal.
+// A rejection may carry a short reason for whoever sent it.
+r.post("/documents/:id/decision", requireManager, async (c) => {
   const store = storeFor(c);
   const user = c.get("user");
   const body = await readBody(c);
@@ -301,21 +317,68 @@ r.post("/documents/:id/decision", requireAdmin, async (c) => {
   if (decision !== "approved" && decision !== "rejected") throw new HttpError(400, "Decision must be approved or rejected", "BAD_DECISION");
   const doc = await store.getDocument(c.req.param("id") ?? "");
   if (!doc) throw new HttpError(404, "Document not found", "NOT_FOUND");
+  if (!canManageBranch(user, doc.branch_id)) throw new HttpError(403, "Branch access denied", "BRANCH_DENIED");
   if (doc.kind !== "proposal") throw new HttpError(409, "Only purchase proposals are approved", "NOT_A_PROPOSAL");
-  const updated = await store.updateDocument(doc.id, { status: decision, decided_by: user.displayName, decided_at: new Date().toISOString() }, "pending");
+  const note = decision === "rejected" && body.note ? String(body.note).trim().slice(0, 300) || null : null;
+  const patch: Partial<DocumentRecord> = { status: decision, decided_by: user.displayName, decided_at: new Date().toISOString() };
+  if (note) patch.decision_note = note;
+  const updated = await store.updateDocument(doc.id, patch, "pending");
   if (!updated) throw new HttpError(409, `This proposal is already ${doc.status}`, "ALREADY_DECIDED");
-  await audit(store, user, `proposal.${decision}`, doc.doc_no, null, { branchId: doc.branch_id, deskId: doc.desk_id });
+  await audit(store, user, `proposal.${decision}`, doc.doc_no, note ? { note } : null, { branchId: doc.branch_id, deskId: doc.desk_id });
   return c.json({ ok: true, status: decision });
 });
 
-// An admin deletes anything; a branch manager deletes a pending proposal of their branch.
-r.delete("/documents/:id", requireManager, async (c) => {
+// The gold arrived: the Sales Sup (or an admin) enters the pieces received per
+// line { rows: [{ id, received_qty }] }. An approved proposal becomes received;
+// a received one may be corrected (the rest came later).
+r.post("/documents/:id/receive", requireManager, async (c) => {
+  const store = storeFor(c);
+  const user = c.get("user");
+  const body = await readBody(c);
+  const doc = await store.getDocument(c.req.param("id") ?? "");
+  if (!doc) throw new HttpError(404, "Document not found", "NOT_FOUND");
+  if (!canManageBranch(user, doc.branch_id)) throw new HttpError(403, "Branch access denied", "BRANCH_DENIED");
+  if (doc.kind !== "proposal" || (doc.status !== "approved" && doc.status !== "received")) {
+    throw new HttpError(409, "Approve the proposal before recording what arrived", "NOT_APPROVED");
+  }
+  const given = new Map<string, number | null>();
+  for (const row of Array.isArray(body.rows) ? body.rows : []) {
+    if (row && typeof row.id === "string") given.set(row.id, cleanNumber(row.received_qty));
+  }
+  const rows: NewDocumentRow[] = (doc.rows ?? []).map((r, i) => {
+    const ordered = Number(r.qty ?? 0) > 0;
+    const received = given.has(r.id) ? given.get(r.id) ?? null : r.received_qty ?? null;
+    return {
+      sort_order: r.sort_order ?? i,
+      sku_id: r.sku_id ?? null,
+      item: r.item,
+      qty: r.qty,
+      weight_g: r.weight_g,
+      note: r.note,
+      balance: r.balance ?? null,
+      received_qty: ordered ? received ?? 0 : null,
+    };
+  });
+  await store.replaceDocumentRows(doc.id, rows);
+  const updated = await store.updateDocument(doc.id, { status: "received", received_by: user.displayName, received_at: new Date().toISOString() });
+  if (!updated) throw new HttpError(404, "Document not found", "NOT_FOUND");
+  const [branches, desks, fresh] = await Promise.all([store.branches(), store.desks(), store.getDocument(doc.id)]);
+  const result = enrichDocuments([fresh ?? doc], branches, desks)[0];
+  await audit(store, user, "proposal.receive", doc.doc_no, { receipt: result.receipt, received: result.receivedQty, ordered: result.totalQty }, {
+    branchId: doc.branch_id,
+    deskId: doc.desk_id,
+  });
+  return c.json(result);
+});
+
+// An admin deletes anything; the Sales Sup or the sender deletes a pending proposal.
+r.delete("/documents/:id", async (c) => {
   const store = storeFor(c);
   const user = c.get("user");
   const doc = await store.getDocument(c.req.param("id") ?? "");
   if (!doc) throw new HttpError(404, "Document not found", "NOT_FOUND");
   if (user.role !== "admin") {
-    if (!canManageBranch(user, doc.branch_id)) throw new HttpError(403, "Branch access denied", "BRANCH_DENIED");
+    if (!canChangePending(user, doc)) throw new HttpError(403, "Branch access denied", "BRANCH_DENIED");
     if (doc.kind !== "proposal" || doc.status !== "pending") throw new HttpError(403, "Only an admin deletes a decided document", "ROLE_DENIED");
   }
   await store.deleteDocument(doc.id);
