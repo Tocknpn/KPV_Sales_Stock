@@ -9,7 +9,13 @@ function errorMessage(body, status) {
   const key = body?.code ? `err.${body.code}` : null;
   const translated = key ? t(key) : null;
   if (translated && translated !== key) return translated;
-  return body?.error || `Request failed (${status})`;
+  if (body?.error) return body.error;
+  // No JSON envelope at all: Cloudflare's edge (Worker down, no healthy origin,
+  // deploy in progress) answers with an HTML or empty 5xx. An edge 5xx there is
+  // the same "server not ready" a 503 means, so it reads as one, not as
+  // "Request failed (503)" with no explanation.
+  if (status >= 500) return t("err.SERVER_ERROR");
+  return t("err.GENERIC") === "err.GENERIC" ? `Request failed (${status})` : t("err.GENERIC");
 }
 
 async function send(path, options = {}) {
@@ -31,14 +37,19 @@ async function send(path, options = {}) {
     throw new Error(t("err.SESSION_EXPIRED"));
   }
   if (!res.ok) {
+    // Keep the raw text: a non-JSON 5xx is the one case where the body is the
+    // only clue (a Cloudflare error page), and it is what a bug report needs.
+    const raw = await res.text().catch(() => "");
     let body = null;
     try {
-      body = await res.json();
+      body = raw ? JSON.parse(raw) : null;
     } catch {}
     const err = new Error(errorMessage(body, res.status));
     err.status = res.status;
     err.code = body?.code ?? null;
-    err.data = body ?? {};
+    // data.code is read by the day screen (STEP_CHANGED_CODES, DAY_INCOMPLETE,
+    // NEXT_DAY_NEGATIVE ...) and must survive a non-JSON answer.
+    err.data = body ?? { raw: raw.slice(0, 500) };
     throw err;
   }
   return res;

@@ -15,9 +15,15 @@ r.get("/meta", async (c) => {
   const payload = token ? await verifyToken(token, authSecret(c.env)) : null;
   if (!payload) return c.json(body);
   const store = getStore(c.env);
-  const account = await store.staffAccount(payload.sub);
-  if (account && account.active && account.token_version === payload.tokenVersion && account.role === "admin") {
-    body.seedRows = (await store.seedCounts()).reduce((sum, row) => sum + Number(row.seed_rows), 0);
+  // This endpoint runs on every app boot, and the client swallows its failure. A
+  // database that is briefly unreachable must not fail the whole boot, so it only
+  // costs the extra figure an admin sees; the data mode is still answered.
+  try {
+    const account = await store.staffAccount(payload.sub);
+    const isAdmin = Boolean(account && account.active && account.token_version === payload.tokenVersion && account.role === "admin");
+    if (isAdmin) body.seedRows = (await store.seedCounts()).reduce((sum, row) => sum + Number(row.seed_rows), 0);
+  } catch (err) {
+    console.error("[meta] database unavailable; answering the data mode alone", err);
   }
   return c.json(body);
 });

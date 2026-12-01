@@ -13,6 +13,10 @@ const STATUS: Record<StoreErrorCode, number> = {
   SCHEMA: 503,
 };
 
+// One message per code. An OUTDATED SCHEMA is a deployment problem the user can
+// only report; anything else at 503 is "try again" (a dropped connection, or the
+// database answering 5xx / timing out), so the screens can say which one it is
+// instead of showing the same words for both.
 const MESSAGE: Partial<Record<StoreErrorCode, string>> = {
   DAY_LOCKED: "This day is Done and locked for this Desk",
   UNAVAILABLE: "The database cannot be reached. Try again.",

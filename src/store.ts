@@ -1276,6 +1276,12 @@ export class DemoStore implements Store {
 // ============================================================================
 const PAGE = 1000; // PostgREST's default max rows per response on Supabase
 const enc = encodeURIComponent;
+// A single Supabase call may not hang forever: a cold or half-dead database that
+// accepts the connection and then never answers is the most common "503". Every
+// call is abandoned after this and answered as UNAVAILABLE, so the screen says
+// "try again" instead of the Worker being killed mid-request.
+const UPSTREAM_TIMEOUT_MS = 15_000;
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 class SupabaseStore implements Store {
   private url: string;
@@ -1286,24 +1292,51 @@ class SupabaseStore implements Store {
   }
 
   private async send(path: string, init?: RequestInit): Promise<Response> {
-    let res: Response;
-    try {
-      res = await fetch(`${this.url}/rest/v1/${path}`, {
-        ...init,
-        headers: {
-          apikey: this.key,
-          Authorization: `Bearer ${this.key}`,
-          "Content-Type": "application/json",
-          Prefer: "return=representation",
-          ...actorHeaders(this.actor),
-          ...(init?.headers ?? {}),
-        },
-      });
-    } catch (err) {
-      throw new StoreError("UNAVAILABLE", `Database unreachable: ${(err as Error).message}`);
+    // Where the failure happened, named in the message and in the Worker log, so
+    // "[store UNAVAILABLE]" says which table or RPC broke instead of only
+    // "unreachable". `table` is the bare name for the log; `where` keeps the query.
+    const table = path.split("?")[0];
+    const where = path.length > 160 ? `${path.slice(0, 160)}…` : path;
+    // A read (GET) is safe to repeat; a write is not: a retried PATCH / RPC could
+    // apply twice, so only reads get a second try. Attempt 2 only happens when the
+    // request failed without an answer (no connection, TLS, DNS, or a timeout —
+    // the database may have been cold).
+    const method = (init?.method ?? "GET").toUpperCase();
+    const attempts = method === "GET" ? 2 : 1;
+    let res: Response | null = null;
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+      try {
+        // The timeout covers body reading too (below): a half-dead sleep after the
+        // response headers would otherwise hang until the Worker is killed.
+        const signal = init?.signal ?? AbortSignal.timeout(UPSTREAM_TIMEOUT_MS);
+        res = await fetch(`${this.url}/rest/v1/${path}`, {
+          ...init,
+          signal,
+          headers: {
+            apikey: this.key,
+            Authorization: `Bearer ${this.key}`,
+            "Content-Type": "application/json",
+            Prefer: "return=representation",
+            ...actorHeaders(this.actor),
+            ...(init?.headers ?? {}),
+          },
+        });
+        break;
+      } catch (err) {
+        const cause = (err as Error).name === "TimeoutError" ? `timed out after ${UPSTREAM_TIMEOUT_MS / 1000}s` : (err as Error).message;
+        if (attempt === attempts) throw new StoreError("UNAVAILABLE", `${method} ${table} failed: ${cause} (${where})`);
+        await sleep(150);
+      }
     }
-    if (!res.ok) {
-      const body = await res.text();
+    const response = res!;
+    // 5xx and 429 are "not now", not "your data is wrong": they answer as a
+    // retryable UNAVAILABLE (503), never as a bare 500 the screens cannot explain.
+    if (response.status >= 500 || response.status === 429) {
+      const detail = await response.text().catch(() => "");
+      throw new StoreError("UNAVAILABLE", `${table} answered ${response.status}${detail ? `: ${detail.slice(0, 300)}` : ""}`);
+    }
+    if (!response.ok) {
+      const body = await response.text();
       if (body.includes("DAY_LOCKED")) throw new StoreError("DAY_LOCKED", "This day is Done and locked");
       if (body.includes("NEGATIVE_CLOSING")) {
         const available = Number(/NEGATIVE_CLOSING: available (-?\d+)/.exec(body)?.[1]);
@@ -1319,18 +1352,24 @@ class SupabaseStore implements Store {
       // The database is missing a column or function this code needs: a
       // migration has not been run (or PostgREST's schema cache is stale).
       if (pgCode === "PGRST204" || pgCode === "PGRST202" || pgCode === "42703" || pgCode === "42883") throw new StoreError("SCHEMA", body);
-      if (res.status === 409 || pgCode === "23505") throw new StoreError("CONFLICT", body);
+      if (response.status === 409 || pgCode === "23505") throw new StoreError("CONFLICT", body);
       if (pgCode === "23514" || pgCode === "23503" || pgCode.startsWith("22")) throw new StoreError("INVALID", body);
-      throw new Error(`Supabase ${path.split("?")[0]} failed (${res.status}): ${body}`);
+      throw new Error(`Supabase ${table} failed (${response.status}): ${body}`);
     }
-    return res;
+    return response;
   }
 
   private async rest<T>(path: string, init?: RequestInit): Promise<T> {
     const res = await this.send(path, init);
     // 204, or a 201 with no body (Prefer: return=minimal): the write worked,
     // there is just nothing to read back.
-    const text = await res.text();
+    const text = await res.text().catch((err) => {
+      // Headers arrived but the body did not: a dropped connection mid-answer.
+      // It must not surface as a bare 500 with no explanation on the screen.
+      const what = `${(init?.method ?? "GET").toUpperCase()} ${path.split("?")[0]}`;
+      if ((err as Error).name === "TimeoutError") throw new StoreError("UNAVAILABLE", `${what} timed out while reading the body`);
+      throw new StoreError("UNAVAILABLE", `${what} dropped the connection: ${(err as Error).message}`);
+    });
     if (text.trim() === "") return [] as unknown as T;
     return JSON.parse(text) as T;
   }

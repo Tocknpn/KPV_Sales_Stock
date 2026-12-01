@@ -26,8 +26,13 @@ describe("missing-migration errors", () => {
     await expect(store.createStaffAccount({} as any)).rejects.toMatchObject({ code: "SCHEMA" });
   });
 
-  it("an unmapped Supabase error is still a plain Error", async () => {
+  it("a Supabase 5xx is UNAVAILABLE (retryable), never a bare server error", async () => {
     const store = stubSupabase(500, { code: "XX000", message: "internal" });
+    await expect(store.createStaffAccount({} as any)).rejects.toMatchObject({ code: "UNAVAILABLE" });
+  });
+
+  it("a Supabase 4xx code the worker does not map is still a plain Error", async () => {
+    const store = stubSupabase(400, { code: "XX000", message: "internal" });
     const err = await store.createStaffAccount({} as any).catch((e) => e);
     expect(err).toBeInstanceOf(Error);
     expect(err).not.toBeInstanceOf(StoreError);
