@@ -5,3 +5,14 @@ dist
 
 # Ignore the output video from Git but not videos you import into src/.
 out
+
+# Recorder scratch files
+.recording
+.wrangler-demo.log
+record-error.png
+
+# Generated media: the recording, the Lao voice clips and the exported MMS model
+# are rebuilt by `node scripts/voice.mjs` and `node scripts/record.mjs`.
+public/raw-demo.webm
+public/voice/
+src/demo-steps.json
