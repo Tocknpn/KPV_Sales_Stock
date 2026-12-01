@@ -37,6 +37,7 @@ import {
 } from "./sheets.js";
 import { renderHistory } from "./history.js";
 import { addPlan, addItems, STEP_CHANGED_CODES, nextDayNegativeText } from "./day-rules.js";
+import { confirmDraft, draftErrorText } from "./draft.js";
 import { replaceQuery } from "../../router.js";
 
 // After Undo on the History tab the day reloads; this brings the tab back.
@@ -85,6 +86,9 @@ export function findProblems(rows) {
 // The steps in which the grid takes input (the rest is read-only).
 const isEntryStep = (status) => status === "opening" || status === "check_in" || status === "final_stock";
 const canClose = (status) => status === "check_in" || status === "final_stock";
+// The draft view (① tapped, not confirmed yet): shown as the opening step but
+// read-only. Nothing exists on the server, so the only action is Confirm.
+const DRAFT = "draft";
 
 // ---------------------------------------------------------------------------
 // Screen state (one day screen at a time)
@@ -101,7 +105,7 @@ function reloadForStep(screen) {
   Promise.resolve(screen.hooks.reload?.()).catch(() => {});
 }
 
-// opts: { detail?, load?: () => Promise<detail>, view?, tab?, step? }
+// opts: { detail?, load?: () => Promise<detail>, view?, draft?, tab?, step? }
 export async function mountDay(deskCard, date, hooks = {}, opts = {}) {
   await unmountDay();
   const token = mountSeq;
@@ -119,6 +123,8 @@ export async function mountDay(deskCard, date, hooks = {}, opts = {}) {
   }
   if (token !== mountSeq) return;
   const view = Boolean(opts.view);
+  // Draft: the ① tap asked what the day WOULD look like. Nothing is saved yet.
+  const draft = Boolean(opts.draft);
   const rows = detail.rows.map((r) => ({ ...r }));
   const screen = {
     deskCard,
@@ -130,9 +136,12 @@ export async function mountDay(deskCard, date, hooks = {}, opts = {}) {
     status: detail.status,
     // View mode: the same screen, read-only, without the action footer.
     view,
+    // Draft mode: read-only too, but its footer offers Confirm and the day does
+    // not exist until that is pressed.
+    draft,
     // A case not checked in on this date shows its last recorded day instead.
     shownDate: view && detail.date && detail.date !== date ? detail.date : null,
-    readOnly: view || !isEntryStep(detail.status),
+    readOnly: view || draft || !isEntryStep(detail.status),
     // The mode the day was opened in (the company setting at that moment).
     mode: detail.stock_out_mode === "single" ? "single" : "dynamic",
     tab: resumeTab ?? "stock",
@@ -295,7 +304,9 @@ function renderTopbar() {
   // A case not checked in on this date (view mode) reads "Not checked in",
   // whatever the last recorded day it shows was.
   const pill = S.shownDate ? "opening" : S.status === "done" ? "done" : S.status === "opening" ? "opening" : "check_in";
-  const label = { done: t("stock.statusDone"), opening: t("stock.statusOpening"), check_in: t("day.statusOpen") }[pill];
+  const label = S.draft
+    ? t("day.draftPill")
+    : { done: t("stock.statusDone"), opening: t("stock.statusOpening"), check_in: t("day.statusOpen") }[pill];
   const actor = !S.shownDate && detail.lastActorName ? `<span class="min-w-0 truncate">👤 ${escapeHtml(detail.lastActorName)}</span>` : "";
   $("#topbar-slot").innerHTML = topbarHtml(deskCard, date, `<span class="status-pill shrink-0 px-2 py-0.5 ${statusPillClasses(pill)}">${label}</span>${actor}`, { menu: true });
   $("#day-back").addEventListener("click", () => (S?.hooks.onBack ? S.hooks.onBack() : unmountDay()));
@@ -381,7 +392,11 @@ function renderNotices() {
   const { detail } = S;
   const parts = [];
 
-  if (S.view && (S.shownDate || S.status !== "done")) {
+  if (S.draft) {
+    // Nothing is saved yet: the numbers below are the previous day's closing and
+    // become this day's opening only when ✓ is pressed.
+    parts.push(`<p class="mb-3 rounded-lg bg-warning-bg px-3 py-2.5 text-sm font-semibold text-warning">${t("day.draftBanner")}</p>`);
+  } else if (S.view && (S.shownDate || S.status !== "done")) {
     const text = S.shownDate ? tf("day.viewLatest", { date: fmtDate(S.shownDate) }) : tf("day.viewOnly", { checkIn: t("step.checkIn"), close: t("step.close") });
     parts.push(`<p class="mb-3 rounded-lg bg-gray-100 px-3 py-2.5 text-sm font-semibold text-gray-700">${escapeHtml(text)}</p>`);
   } else if (S.status === "opening") {
@@ -449,8 +464,9 @@ export function groupMeta(list) {
 }
 
 function rowView(r) {
-  // View mode: no cell takes input, whatever the day's step.
-  return { status: S.view ? "view" : S.status, mode: S.mode, problems: S.problems.get(r.sku_id) };
+  // View mode: no cell takes input, whatever the day's step. A draft is an
+  // unknown step, so `editableFor` gives it no input cell either.
+  return { status: S.draft ? DRAFT : S.view ? "view" : S.status, mode: S.mode, problems: S.problems.get(r.sku_id) };
 }
 
 function rowHtml(r) {
@@ -521,6 +537,20 @@ function renderFooter() {
   }
   // Sit directly above the bottom nav, whatever its height on this device.
   host.style.bottom = `${document.getElementById("bottom-nav")?.offsetHeight ?? 0}px`;
+  // A draft is the one screen with nothing to lose: leaving it writes nothing,
+  // and confirming is the only way this day comes into existence.
+  if (S.draft) {
+    const dis = S.busy ? "disabled" : "";
+    host.innerHTML = `<div class="flex gap-2.5 border-t border-hairline bg-white/95 px-4 py-2 backdrop-blur">
+         <button data-act="draft-cancel" class="btn-secondary min-w-0 flex-1 px-2" ${dis}>${t("day.draftCancel")}</button>
+         <button data-act="draft-confirm" class="btn-primary min-w-0 flex-1 px-2" ${dis}>${t("day.draftConfirm")}</button>
+       </div>`;
+    host.onclick = (e) => {
+      const btn = e.target.closest("[data-act]");
+      if (btn) onAction(btn.dataset.act, btn);
+    };
+    return;
+  }
   const busy = S.closing || S.busy ? "disabled" : "";
   const bar = (primary) => `<div class="flex gap-2.5 border-t border-hairline bg-white/95 px-4 py-2 backdrop-blur">
          <button data-act="add-sku" class="btn-secondary min-w-0 flex-1 px-2" ${busy}>${t("stock.addSku")}</button>
@@ -562,8 +592,43 @@ function onAction(act) {
       return closeDay();
     case "confirm-check-in":
       return confirmCheckIn();
+    case "draft-confirm":
+      return confirmCheckInDraft();
+    case "draft-cancel":
+      return cancelDraft();
     case "add-sku":
       return addSkus();
+  }
+}
+
+// ✕ on a draft: leave without writing anything (the ① tap created nothing).
+function cancelDraft() {
+  if (!S || !S.draft) return;
+  if (S.hooks.onBack) S.hooks.onBack();
+  else unmountDay();
+}
+
+// ✓ on a draft: this is the moment the day comes into existence (draft.js does
+// the two server calls). Until now nothing was written, so Back costs nothing.
+async function confirmCheckInDraft() {
+  if (!S || !S.draft || S.busy) return;
+  const screen = S;
+  screen.busy = true;
+  renderFooter();
+  try {
+    const res = await confirmDraft(screen.deskCard.desk_id, screen.date);
+    if (!res.ok) {
+      toast(draftErrorText(res.error), "error");
+      // An earlier day is still open: follow it, the way ① does.
+      if (res.openDate) screen.hooks.onOpenEarlier?.(res.openDate);
+      // The day was created but the confirm did not land: show its real step.
+      else if (res.dayCreated) await screen.hooks.reload?.();
+      return;
+    }
+    await finishStep(screen, "checkIn");
+  } finally {
+    screen.busy = false;
+    if (S === screen) renderFooter();
   }
 }
 
@@ -618,17 +683,51 @@ function onFocusIn(e) {
 
 function openMenu() {
   const info = { label: t("day.caseInfo"), value: "info" };
+  // A day still in its opening step may be discarded when nothing was typed:
+  // the way out of a ① tapped by mistake (before 2026-12-01 that was final).
+  const discard = S?.status === "opening" && !S.draft ? [{ label: t("day.discard"), value: "discard" }] : [];
   // A Done day is read-only: only Case info is offered there.
   const options = S?.readOnly
-    ? [info]
-    : [info, { label: t("stock.addSku"), value: "add" }, { label: t("day.removeItem"), value: "remove" }, { label: t("day.safeDrop"), value: "safe" }];
+    ? [info, ...discard]
+    : [info, ...discard, { label: t("stock.addSku"), value: "add" }, { label: t("day.removeItem"), value: "remove" }, { label: t("day.safeDrop"), value: "safe" }];
   openActionSheet(t("day.menu"), options, async (opt) => {
     if (!S) return;
     if (opt.value === "info") return openCaseInfoSheet(S.ctx);
     if (opt.value === "safe") return openSafeDropSheet(S.ctx);
     if (opt.value === "remove") return openRemoveItemSheet(S.ctx);
     if (opt.value === "add") return addSkus();
+    if (opt.value === "discard") return discardDay();
   });
+}
+
+// Menu → Discard: remove the day if nobody worked it. The server refuses
+// (DAY_HAS_ENTRIES) when anything was typed, so this cannot lose work.
+async function discardDay() {
+  if (!S || S.status !== "opening") return;
+  const screen = S;
+  const ok = await new Promise((resolve) => {
+    openSheet(
+      `<p class="mb-3 rounded-lg bg-warning-bg px-3 py-2.5 text-sm font-semibold text-warning">${tf("day.discardConfirm", { date: fmtDate(screen.date) })}</p>
+       <button type="button" data-confirm class="btn-primary mt-2 mb-2 w-full border-danger bg-danger">${t("day.discard")}</button>`,
+      {
+        title: `${t("day.discard")} · ${escapeHtml(screen.deskCard.display_name)}`,
+        onMount: (body) =>
+          body.querySelector("[data-confirm]").addEventListener("click", () => {
+            closeSheet();
+            resolve(true);
+          }),
+      }
+    );
+  });
+  if (!ok || !S) return;
+  try {
+    await api.discardDay(screen.deskCard.desk_id, screen.date);
+  } catch (err) {
+    toast(err.message || t("err.SERVER_ERROR"), "error");
+    return;
+  }
+  toast(t("day.discarded"), "success");
+  screen.hooks.onBack?.();
 }
 
 // + Add SKU: in the opening step each new item takes its opening; after

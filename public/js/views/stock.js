@@ -32,9 +32,13 @@ export async function mountStock(route = {}) {
   if (!deskId) return;
   const card = currentCards.find((d) => d.desk_id === deskId);
   const view = route.params?.view === "1";
+  // ?draft=1: the URL of a ① tap. Re-opening it asks the server for the draft
+  // again (nothing was written), so a refresh or Back/Forward lands on it.
+  const draft = route.params?.draft === "1" && !view;
   // Opening a case that was never checked in that day would check it in: show
-  // the cards instead (view mode only looks, so it may open).
-  if (card && (view || card.status !== "not_started")) await openDeskDetail(card, { fromRoute: true, tab: route.params?.tab, view });
+  // the cards instead (view mode only looks, and a draft only asks what the
+  // confirm would create, so both may open).
+  if (card && (view || draft || card.status !== "not_started")) await openDeskDetail(card, { fromRoute: true, tab: route.params?.tab, view, draft });
   else go(pathFor("stock"), { replace: true });
 }
 
@@ -335,6 +339,7 @@ function renderCard(d) {
       ${d.lastActorName ? `<div class="truncate text-[11px] text-gray-500">${escapeHtml(lastStamp(d))}</div>` : ""}
       ${overdue ? `<p class="mt-0.5 text-[11px] font-bold leading-snug text-danger">⚠ ${escapeHtml(tierText(d))}</p>` : ""}
       ${blocked ? `<p class="mt-0.5 text-[11px] font-bold leading-snug text-warning">${tf("stock.finishFirst", { date: fmtDate(d.openEarlierDate) })}</p>` : ""}
+      ${d.status === "opening" && Number(d.totalPcs ?? 0) === 0 ? `<p class="mt-0.5 text-[11px] font-bold leading-snug text-warning">${t("stock.emptyDayHint")}</p>` : ""}
       <div class="mt-auto grid grid-cols-2 gap-1.5 pt-2">
         ${stepButton("checkIn", steps.checkIn, blocked ? tf("stock.goToDate", { date: fmtDate(blocked) }) : t("step.checkIn"))}
         ${stepButton("close", steps.close, t("step.close"))}
@@ -410,27 +415,29 @@ async function handleCardAction(desk) {
     return;
   }
   if (desk.status === "not_started") {
-    // The tap answers at once: the case's top bar and grid skeleton show while
-    // the server opens the day.
-    const path = pathFor("stock", desk.desk_id, { date: state.stock.date });
+    // ① does NOT check in any more: it opens the day as a DRAFT. The server is
+    // only asked what the confirm would create (no row is written), so a mis-tap
+    // or Back leaves nothing behind. The day exists once ✓ is pressed there.
+    const path = pathFor("stock", desk.desk_id, { date: state.stock.date, draft: "1" });
     rememberListScroll();
     go(path, { parent: pathFor("stock") });
     hideFab();
-    showDayShell(desk, state.stock.date, dayHooks(desk));
+    showDayShell(desk, state.stock.date, dayHooks(desk, { draft: true }));
     const stillHere = () => window.location.pathname + window.location.search === path;
     let res;
     try {
-      res = await api.checkIn(desk.desk_id, state.stock.date);
+      res = await api.checkInDraft(desk.desk_id, state.stock.date);
     } catch (err) {
-      if (err.code === "EARLIER_DAY_OPEN" && err.data.openDate) setStockDate(err.data.openDate);
+      if (err.code === "EARLIER_DAY_OPEN" && err.data?.openDate) setStockDate(err.data.openDate);
       if (stillHere()) await backToGrid();
       throw err;
     }
-    toast(`${desk.display_name} ${t("stock.checkedInToast")}`, "success");
-    // Went back while it opened: the list just needs the new status.
-    if (!stillHere()) return refreshCards(false);
-    // The response carries the day: open it directly. The list refreshes when the user goes back.
-    openDeskDetail({ ...desk, status: res.detail.status }, { detail: res.detail, fromRoute: true });
+    // Went back while it loaded: nothing was written, the list is unchanged.
+    if (!stillHere()) return;
+    // Another device confirmed this day already: show the real day, not a draft.
+    if (res.alreadyCheckedIn) return openDeskDetail({ ...desk, status: res.detail.status }, { detail: res.detail, fromRoute: true });
+    // The response carries the draft: the previous day's rows as the opening.
+    openDeskDetail(desk, { detail: res.detail, fromRoute: true, draft: true });
   } else {
     openDeskDetail(desk);
   }
@@ -444,25 +451,28 @@ export async function openDeskDay(deskId, date) {
 }
 
 // view: opened from the card body: the same day screen, read-only, no footer.
-async function openDeskDetail(deskCard, { fromRoute = false, tab, detail, view = false } = {}) {
-  if (deskCard.status === "not_started" && !detail && !view) return handleCardAction(deskCard);
+// draft: ① tapped: read-only, with Confirm / Back out; nothing exists yet.
+async function openDeskDetail(deskCard, { fromRoute = false, tab, detail, view = false, draft = false } = {}) {
+  if (deskCard.status === "not_started" && !detail && !view && !draft) return handleCardAction(deskCard);
   if (!fromRoute) {
     rememberListScroll();
-    go(pathFor("stock", deskCard.desk_id, { date: state.stock.date, view: view ? "1" : undefined }), { parent: pathFor("stock") });
+    go(pathFor("stock", deskCard.desk_id, { date: state.stock.date, view: view ? "1" : undefined, draft: draft ? "1" : undefined }), { parent: pathFor("stock") });
   }
   hideFab();
   const date = detailDate(deskCard, view);
-  await mountDay(deskCard, state.stock.date, dayHooks(deskCard, view), {
+  await mountDay(deskCard, state.stock.date, dayHooks(deskCard, { view, draft }), {
     tab: tab === "history" ? "history" : undefined,
     view,
+    draft,
     detail,
-    load: () => loadDetail(deskCard.desk_id, date),
+    // A draft is re-read as a draft: GET would answer "no day" for that date.
+    load: () => (draft ? api.checkInDraft(deskCard.desk_id, date).then((r) => r.detail) : loadDetail(deskCard.desk_id, date)),
   });
 }
 
 // What the day screen needs from this file: the SKU picker (shared with
 // "New case") and a way back to the cards.
-function dayHooks(deskCard, view = false) {
+function dayHooks(deskCard, { view = false, draft = false } = {}) {
   return {
     onBack: backToGrid,
     // A finished check-in / close: back to the cards, then flash that card.
@@ -470,7 +480,13 @@ function dayHooks(deskCard, view = false) {
       pendingFlash = { deskId: deskCard.desk_id, kind };
       return backToGrid();
     },
-    reload: () => reloadDeskDetail(deskCard, view),
+    reload: () => reloadDeskDetail(deskCard, view, draft),
+    // Confirm refused because an earlier day is open: follow it, like ① does.
+    onOpenEarlier: async (date) => {
+      await backToGrid();
+      setStockDate(date);
+      await refreshCards();
+    },
     openSkuPicker: (excludeSkuIds, onAdd) => openSkuPickerSheet(excludeSkuIds, onAdd, deskCard.branch_id),
     askOpeningQtys,
   };
@@ -478,11 +494,15 @@ function dayHooks(deskCard, view = false) {
 
 // Reloads the day screen after something changed server-side (a transfer, an
 // added SKU, a reopen) so every number on it is the saved one.
-async function reloadDeskDetail(deskCard, view = false) {
+async function reloadDeskDetail(deskCard, view = false, draft = false) {
   const date = detailDate(deskCard, view);
   await Promise.all([
     syncCurrentCards(),
-    mountDay(deskCard, state.stock.date, dayHooks(deskCard, view), { view, load: () => api.deskDetail(deskCard.desk_id, date) }),
+    mountDay(deskCard, state.stock.date, dayHooks(deskCard, { view, draft }), {
+      view,
+      draft,
+      load: () => (draft ? api.checkInDraft(deskCard.desk_id, date).then((r) => r.detail) : api.deskDetail(deskCard.desk_id, date)),
+    }),
   ]);
 }
 

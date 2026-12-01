@@ -214,6 +214,9 @@ export interface Store {
   latestDeskDays(filter: { branchId?: string; deskId?: string }): Promise<DeskDay[]>;
   // Opens the day in the `opening` step. Returns null when that desk/date already exists (someone else checked in).
   insertDeskDay(day: Pick<DeskDay, "desk_id" | "ledger_date" | "branch_id" | "checked_in_by">): Promise<DeskDay | null>;
+  // Removes a day and its ledger rows (only called for an untracked `opening`
+  // day the route has already proved empty). Returns whether the day existed.
+  deleteDeskDay(deskId: string, date: string): Promise<boolean>;
   // Conditional update: applies only while the day is still `expectedStatus`.
   // Returns null when it is not (another tablet got there first).
   updateDeskDay(deskId: string, date: string, patch: Partial<DeskDay>, expectedStatus?: DeskStatus): Promise<DeskDay | null>;
@@ -612,6 +615,21 @@ export class DemoStore implements Store {
     Object.assign(row, patch, { updated_at: this.now() });
     this.log("desk_days", "UPDATE", before, row);
     return row;
+  }
+  async deleteDeskDay(deskId: string, date: string) {
+    this.guard();
+    const i = this.db.deskDays.findIndex((d) => d.desk_id === deskId && d.ledger_date === date);
+    if (i < 0) return false;
+    const [removed] = this.db.deskDays.splice(i, 1);
+    this.log("desk_days", "DELETE", removed, null);
+    // The ledger rows of that day go with it (the foreign key would refuse otherwise).
+    for (let k = this.db.ledger.length - 1; k >= 0; k--) {
+      const l = this.db.ledger[k];
+      if (l.desk_id !== deskId || l.ledger_date !== date) continue;
+      this.db.ledger.splice(k, 1);
+      this.log("daily_stock_ledger", "DELETE", l, null);
+    }
+    return true;
   }
   async reopenFrom(deskId: string, date: string) {
     this.guard();
@@ -1525,6 +1543,13 @@ class SupabaseStore implements Store {
     const q = [`desk_id=eq.${enc(deskId)}`, `ledger_date=eq.${date}`];
     if (expectedStatus) q.push(`status=eq.${expectedStatus}`);
     return this.patchOne<DeskDay>(`desk_days?${q.join("&")}`, patch);
+  }
+  async deleteDeskDay(deskId: string, date: string) {
+    // Ledger rows first: daily_stock_ledger (desk_id, ledger_date) references
+    // desk_days with no cascade, so deleting the day first would be refused.
+    await this.rest<LedgerRow[]>(`daily_stock_ledger?desk_id=eq.${enc(deskId)}&ledger_date=eq.${date}`, { method: "DELETE" });
+    const rows = await this.rest<DeskDay[]>(`desk_days?desk_id=eq.${enc(deskId)}&ledger_date=eq.${date}`, { method: "DELETE" });
+    return rows.length > 0;
   }
   async reopenFrom(deskId: string, date: string) {
     return this.rpc<string[]>("desk_reopen_from", { p_desk: deskId, p_date: date });

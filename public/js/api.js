@@ -103,6 +103,10 @@ export const api = {
   deskDetail: (deskId, date) => request(`/stock/desk/${deskId}?${query({ date })}`),
   calendar: (branchId, month) => request(`/stock/calendar?${query({ branchId, month })}`),
   checkIn: (deskId, date) => post(`/stock/desk/${deskId}/checkin`, { date }),
+  // The ① tap: the day the confirm would open, with nothing written.
+  checkInDraft: (deskId, date) => post(`/stock/desk/${deskId}/checkin`, { date, draft: true }),
+  // Removes a day still in `opening` that nobody worked (the way out of a mis-tap).
+  discardDay: (deskId, date) => post(`/stock/desk/${deskId}/discard`, { date }),
   // Compare-and-set save: changes = [{sku_id, field, from?, to}].
   saveChanges: (deskId, payload) => post(`/stock/desk/${deskId}/entries`, payload),
   closeDay: (deskId, payload) => post(`/stock/desk/${deskId}/close`, payload),

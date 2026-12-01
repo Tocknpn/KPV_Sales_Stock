@@ -42,6 +42,23 @@ function hasActivity(row: LedgerRow) {
   );
 }
 
+// Which later day the reopen route removes before reopening an earlier one.
+// POSITIVE (opening, nothing typed) -> "discard"; NEGATIVE (opening, something
+// typed) -> "keep" (it is real work and gets reopened); not opening -> "keep"
+// (the reopen RPC handles it, or it is Done and not ours to touch).
+export type ReopenMove = "discard" | "keep";
+
+export function reopenPlan(days: { ledger_date: string; status: string }[]): { date: string; move: ReopenMove }[] {
+  return days.map((d) => ({ date: d.ledger_date, move: d.status === "opening" ? "discard" : "keep" }));
+}
+
+// A day nobody worked yet: no typed number of any kind, no note, no count.
+// Its opening is the previous day's closing (the carry), which is not activity.
+// Such a day is what a mis-tap used to leave behind; it may be discarded.
+function untouched(row: LedgerRow) {
+  return !row.excluded && !hasActivity(row) && row.counted_qty == null && row.counted_note == null && row.destock_note == null;
+}
+
 // Hands a closed day's stock to the following day: each SKU opens with what
 // was physically counted (or the calculated closing when there was no count).
 async function planCarry(store: Store, from: DeskDay, toDate: string, actor: string) {
@@ -449,17 +466,26 @@ export async function deskDetail(c: Ctx, store: Store, user: SessionUser, deskId
     date < today ? store.goldPriceHistory(date, date) : Promise.resolve(null),
   ]);
   const day = days[0];
+  // A draft has no rows of its own yet: they are the ones the confirm would
+  // carry from the previous day (same list as carriedSkus), so the preview shows
+  // exactly what that day will open with, at yesterday's closing.
+  const owned = day ? ledgerRows : previousDays[0] ? await store.ledger({ deskId, date: previousDays[0].ledger_date }) : [];
   const [moves, statuses, carriedAll] = await Promise.all([
-    historyMoves(store, deskId, date, outgoing, incomingToday, staffAccounts, skus, allDesks),
+    // No day on that date (a draft, or a case not checked in): nothing is
+    // recorded to list, and the ticket lookup would only read the database.
+    day ? historyMoves(store, deskId, date, outgoing, incomingToday, staffAccounts, skus, allDesks) : Promise.resolve([]),
     loadBranchStatuses(store, [desk.branch_id], today, { skus, rules, config, desks: allDesks }),
     carriedFrom(store, deskId, previousDays[0]),
   ]);
+  // The draft's opening is the previous day's closing (carryQty), not its own
+  // opening: that is what the confirm writes into the new rows.
+  const rowSource = day ? owned : owned.filter((r) => !r.excluded).map((r) => ({ ...r, opening_qty: Math.max(0, carryQty(r)) }));
   // In the opening step a SKU the day did not carry (added today, or every row
   // on a case's first day) still takes a typed opening.
   const carried = day?.status === "opening" ? carriedAll : undefined;
   const gold = resolveGoldPrice(goldRow, config, today);
   const lakPerBaht = pastPrices ? priceOn(date, pastPrices, gold.lakPerBaht) : gold.lakPerBaht;
-  const built = buildDeskDetail(desk, branches.find((b) => b.branch_id === desk.branch_id), day, skus, ledgerRows, staffAccounts, config, weights, statuses, lakPerBaht, types);
+  const built = buildDeskDetail(desk, branches.find((b) => b.branch_id === desk.branch_id), day, skus, rowSource, staffAccounts, config, weights, statuses, lakPerBaht, types);
   // added_today: on the day but not carried from the previous day. A case's
   // first day carries nothing, so nothing there is flagged.
   const detail = {
@@ -514,39 +540,62 @@ r.get("/stock/desk/:deskId", async (c) => {
 
 // Opens a desk's day in the `opening` step and carries the previous day's stock
 // forward. Shared by the check-in route and moves (a destination case is checked in on demand).
-export async function checkInDesk(store: Store, user: SessionUser, desk: Desk, date: string, today: string): Promise<"created" | "exists"> {
+//
+// The day is written ONLY here (the ✓ Confirm). Tapping ① on the phone asks for a
+// DRAFT (checkInPreview below): it runs the same checks and returns the day the
+// confirm would create, and writes nothing. A mis-tap therefore used to leave an
+// empty `opening` day behind that blocked both earlier and later dates — the
+// "dead loop" (2026-12-01). Now nothing exists until the user confirms.
+async function assertCanOpen(store: Store, user: SessionUser, desk: Desk, date: string, today: string) {
   if (!desk.active) throw new HttpError(409, "This desk is not active", "DESK_INACTIVE");
-
   // Read together, checked in order: an existing day wins over the date rule.
-  const [existing, openEarlier, later, previous] = await Promise.all([
+  const [existing, openEarlier, later] = await Promise.all([
     getDay(store, desk.desk_id, date),
     store.deskDays({ deskId: desk.desk_id, before: date, notStatus: "done", order: "asc", limit: 1 }),
     store.deskDays({ deskId: desk.desk_id, after: date, order: "asc", limit: 1 }),
-    store.deskDays({ deskId: desk.desk_id, before: date, order: "desc", limit: 1 }),
   ]);
-  if (existing) return "exists";
-  assertDateWritable(user, date, today, undefined);
+  if (existing) return { existing };
   if (openEarlier[0]) {
     throw new HttpError(409, `Finish ${openEarlier[0].ledger_date} first — that day is not Done yet`, "EARLIER_DAY_OPEN", {
       openDate: openEarlier[0].ledger_date,
     });
   }
+  // The date rule last, so "you may not record that date" is only said when the
+  // date is really the only problem (assertDateWritable exempts a still-open
+  // earlier day, and that case is already explained above).
+  assertDateWritable(user, date, today, undefined);
   if (later[0]) {
     throw new HttpError(409, `A later day (${later[0].ledger_date}) is already recorded for this desk`, "LATER_DAY_EXISTS", {
       laterDate: later[0].ledger_date,
     });
   }
+  return { existing: undefined };
+}
 
+export async function checkInDesk(store: Store, user: SessionUser, desk: Desk, date: string, today: string): Promise<"created" | "exists"> {
+  const { existing } = await assertCanOpen(store, user, desk, date, today);
+  if (existing) return "exists";
+  const [previous] = await store.deskDays({ deskId: desk.desk_id, before: date, order: "desc", limit: 1 });
   const created = await store.insertDeskDay({ desk_id: desk.desk_id, ledger_date: date, branch_id: desk.branch_id, checked_in_by: user.accountId });
   if (!created) return "exists";
-  if (previous[0]) await carryForward(store, previous[0], date, user.accountId);
+  if (previous) await carryForward(store, previous, date, user.accountId);
   return "created";
 }
 
+// The draft the ① tap shows: every check the real confirm does, nothing written.
+export async function checkInPreview(store: Store, user: SessionUser, desk: Desk, date: string, today: string) {
+  const { existing } = await assertCanOpen(store, user, desk, date, today);
+  return { existing };
+}
+
 // ---------------------------------------------------------------------------
-// Check-in: opens the day in the opening step (yesterday's closing is reviewed
-// as today's opening) and carries the previous day's stock forward. The
-// /transition to check_in confirms it.
+// Check-in. Two calls, and only the second writes:
+//   POST /checkin { date, draft: true }  — the ① tap: checks everything and
+//       returns the day the confirm would open (yesterday's closing as the
+//       opening). Writes NOTHING, so Back / a mis-tap leaves no trace.
+//   POST /checkin { date }               — the ✓ Confirm: opens the day in the
+//       `opening` step and carries the previous day's stock forward.
+// The opening step itself accepts stock-in; /transition to check_in starts selling.
 // ---------------------------------------------------------------------------
 r.post("/stock/desk/:deskId/checkin", async (c) => {
   const store = storeFor(c);
@@ -555,6 +604,17 @@ r.post("/stock/desk/:deskId/checkin", async (c) => {
   const today = businessDate(c.env);
   const date = requireDate(body.date, today);
   const desk = await requireDesk(store, user, c.req.param("deskId"));
+  if (body.draft === true) {
+    const { existing } = await checkInPreview(store, user, desk, date, today);
+    // Another device already confirmed this day: show the real one, not a draft.
+    if (existing) return c.json({ ok: true, alreadyCheckedIn: true, detail: await deskDetail(c, store, user, desk.desk_id, date) });
+    // No day row was written; the detail of that date is the draft: the previous
+    // day's rows with their closing as the opening. deskDetail reports the
+    // status of the stored day (none -> not_started), so the draft is named here:
+    // the screen must render it as the opening step, read-only.
+    const preview = await deskDetail(c, store, user, desk.desk_id, date);
+    return c.json({ ok: true, draft: true, detail: { ...preview, status: "opening" } });
+  }
   const result = await checkInDesk(store, user, desk, date, today);
   // The day as GET /stock/desk/:id returns it, so the screen opens without another trip.
   const detail = await deskDetail(c, store, user, desk.desk_id, date);
@@ -701,6 +761,40 @@ r.post("/stock/desk/:deskId/close", async (c) => {
   return c.json({ ok: true });
 });
 
+// ---------------------------------------------------------------------------
+// Discard: remove a day nobody worked yet (the mis-tapped ①, or a day left
+// `opening` with no numbers). It is the way out of the "dead loop": an empty
+// `opening` day blocks every earlier date (LATER_DAY_EXISTS) and every later one
+// (EARLIER_DAY_OPEN), and the reopen RPC only reopens a Done day.
+// Only an entirely untouched day may go: one typed number and it must be
+// finished instead (DAY_HAS_ENTRIES), because deleting it would drop real data.
+// ---------------------------------------------------------------------------
+async function discardIfEmpty(store: Store, desk: Desk, date: string): Promise<boolean> {
+  const day = await getDay(store, desk.desk_id, date);
+  if (!day) return false;
+  if (day.status !== "opening") {
+    throw new HttpError(409, `Only a day that is still opening can be discarded (this one is ${day.status})`, "BAD_TRANSITION", { status: day.status });
+  }
+  const rows = (await store.ledger({ date, deskId: desk.desk_id })).filter((row) => !row.excluded);
+  const worked = rows.find((row) => !untouched(row));
+  if (worked) {
+    throw new HttpError(409, `Finish ${date} instead — ${worked.sku_id} already has something typed`, "DAY_HAS_ENTRIES", { sku_id: worked.sku_id, date });
+  }
+  return store.deleteDeskDay(desk.desk_id, date);
+}
+
+r.post("/stock/desk/:deskId/discard", async (c) => {
+  const store = storeFor(c);
+  const user = c.get("user");
+  const body = await readBody(c);
+  const today = businessDate(c.env);
+  const date = requireDate(body.date, today);
+  const desk = await requireDesk(store, user, c.req.param("deskId"));
+  if (!(await discardIfEmpty(store, desk, date))) throw new HttpError(404, "There is no day to discard for that date", "NOT_FOUND");
+  await audit(store, user, "desk_day.discard", `${desk.desk_id}/${date}`, null, { branchId: desk.branch_id, deskId: desk.desk_id });
+  return c.json({ ok: true });
+});
+
 // Admin, or a manager of the desk's branch for a recent day: unlock the desk's
 // Done day and every later day so they can be redone in date order. They go
 // back to the opening step, typed numbers kept.
@@ -718,9 +812,23 @@ r.post("/stock/desk/:deskId/reopen", requireManager, async (c) => {
   }
   const day = await getDay(store, desk.desk_id, date);
   if (!day || day.status !== "done") throw new HttpError(409, "Only a Done day can be reopened", "NOT_DONE");
+  // A day checked in later by mistake (an empty 1 Dec after a Done day) would be
+  // reopened too, or left behind as `opening`; discard the empty ones first so the
+  // reopen leaves exactly the days it should.
+  const later = await store.deskDays({ deskId: desk.desk_id, after: date, order: "asc" });
+  const discarded: string[] = [];
+  for (const step of reopenPlan(later)) {
+    if (step.move !== "discard") continue;
+    try {
+      if (await discardIfEmpty(store, desk, step.date)) discarded.push(step.date);
+    } catch (err) {
+      if (err instanceof HttpError && err.code === "DAY_HAS_ENTRIES") continue; // it holds work: reopen keeps it
+      throw err;
+    }
+  }
   const dates = await store.reopenFrom(desk.desk_id, date);
   if (dates.length === 0) throw new HttpError(409, "This desk was changed on another device — reload", "STALE");
-  await audit(store, user, "desk_day.reopen", `${desk.desk_id}/${date}`, { reason, dates }, { branchId: desk.branch_id, deskId: desk.desk_id });
+  await audit(store, user, "desk_day.reopen", `${desk.desk_id}/${date}`, { reason, dates, discarded }, { branchId: desk.branch_id, deskId: desk.desk_id });
   return c.json({ ok: true, dates });
 });
 
