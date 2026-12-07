@@ -166,6 +166,19 @@ describe("admin-readable passwords", () => {
 });
 
 describe("daily cycle", () => {
+  it("does not show a case before its Laos creation date", async () => {
+    const admin = await asAdmin("2026-11-12");
+    const created = await call(admin, "POST", "/desks", {
+      branchId: "B-MM",
+      displayName: "Created today",
+      openingSkus: [{ sku_id: "GB-001", opening_qty: 1 }],
+    }, "2026-11-12");
+    expect(created.status).toBe(200);
+    const earlier = await call(admin, "GET", "/stock/desks?branchId=B-MM", undefined, "2026-11-11");
+    expect(earlier.json.desks.some((d: any) => d.desk_id === created.json.desk.desk_id)).toBe(false);
+    expect((await call(admin, "GET", `/stock/desk/${created.json.desk.desk_id}?date=2026-11-11`, undefined, "2026-11-11")).status).toBe(404);
+  });
+
   it("check-in is blocked until the unfinished earlier day is Done", async () => {
     const staff = await asStaff("B-VTC");
     const blocked = await call(staff, "POST", "/stock/desk/VTC-D01/checkin", { date: TODAY });
@@ -995,6 +1008,13 @@ describe("cards: streak, tier, value and branch summary (CR3)", () => {
 });
 
 describe("data mode and /api/meta (Task 18)", () => {
+  it("reports Worker and database readiness without a session", async () => {
+    const res = await call(null, "GET", "/ready");
+    expect(res.status).toBe(200);
+    expect(res.json).toMatchObject({ ok: true, worker: "ready", database: "ready" });
+    expect(typeof res.json.latencyMs).toBe("number");
+  });
+
   const db = () => (getStore({} as any) as any).db;
   const seedStaff = () => {
     db().staffAccounts.find((a: any) => a.id === DEMO_STAFF["B-MM"]).is_seed = true;

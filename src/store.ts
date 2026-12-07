@@ -390,7 +390,10 @@ export class DemoStore implements Store {
     return `${prefix}-${++this.idSeq}-${Math.random().toString(36).slice(2, 8)}`;
   }
   private now() {
-    return new Date().toISOString();
+    // Demo/test data is pinned to its business date; keep newly created records
+    // on that same date instead of leaking the host machine clock into tests.
+    const latest = this.db.ledger.reduce((date, row) => (row.ledger_date > date ? row.ledger_date : date), "1970-01-01");
+    return `${latest}T12:00:00.000Z`;
   }
   private dayStatus(deskId: string, date: string) {
     return this.db.deskDays.find((d) => d.desk_id === deskId && d.ledger_date === date)?.status ?? null;

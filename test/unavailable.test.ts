@@ -120,4 +120,10 @@ describe("the browser keeps what a failed request actually said", () => {
       expect(i18n.slice(enAt), `${code} en`).toContain(`"err.${code}":`);
     }
   });
+
+  it("retries only safe reads and exposes the readiness probe", () => {
+    expect(api).toContain('const SAFE_READ_RETRIES = 1');
+    expect(api).toContain('const isSafeRead = (options) => !options.method || options.method === "GET"');
+    expect(api).toContain('ready: () => request("/ready")');
+  });
 });

@@ -2,6 +2,9 @@ import { getToken, clearSession } from "./session.js";
 import { t } from "./i18n.js";
 
 const BASE = "/api";
+const SAFE_READ_RETRIES = 1;
+const REQUEST_TIMEOUT_MS = 12_000;
+const isSafeRead = (options) => !options.method || options.method === "GET";
 
 // Server errors carry a stable `code`; when a translation exists for it the
 // user sees that instead of the server's English text.
@@ -20,14 +23,37 @@ function errorMessage(body, status) {
 
 async function send(path, options = {}) {
   const token = getToken();
-  const res = await fetch(`${BASE}${path}`, {
-    ...options,
-    headers: {
-      "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(options.headers || {}),
-    },
-  });
+  let res;
+  let lastError;
+  const attempts = isSafeRead(options) ? SAFE_READ_RETRIES + 1 : 1;
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    try {
+      res = await fetch(`${BASE}${path}`, {
+        ...options,
+        signal: controller.signal,
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...(options.headers || {}),
+        },
+      });
+      if (res.ok || res.status < 500 || attempt === attempts - 1) break;
+    } catch (err) {
+      lastError = err;
+      if (attempt === attempts - 1) break;
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+  if (!res) {
+    const err = new Error(t("err.SERVER_ERROR"));
+    err.status = 0;
+    err.code = "NETWORK_UNAVAILABLE";
+    err.data = { reason: lastError?.name === "AbortError" ? "timeout" : "network" };
+    throw err;
+  }
   // A 401 on an authenticated call means the session ended server-side
   // (password changed, account closed, 30 days passed) — drop it and return to
   // login. A 401 from the login call itself is just a wrong password.
@@ -68,6 +94,7 @@ const query = (params) => new URLSearchParams(Object.entries(params).filter(([, 
 export const api = {
   meta: () => request("/app-meta"),
   dataMeta: () => request("/meta"),
+  ready: () => request("/ready"),
   branches: () => request("/branches"),
 
   authAccounts: (branchId) => request(`/auth/accounts${branchId ? `?branchId=${branchId}` : ""}`),

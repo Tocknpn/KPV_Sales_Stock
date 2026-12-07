@@ -28,4 +28,18 @@ r.get("/meta", async (c) => {
   return c.json(body);
 });
 
+// Small public probe used by the browser before retrying a failed read. It
+// deliberately returns no tenant data: success proves both the Worker and its
+// database connection are usable; failure distinguishes an upstream outage.
+r.get("/ready", async (c) => {
+  const started = Date.now();
+  try {
+    await getStore(c.env).branches();
+    return c.json({ ok: true, worker: "ready", database: "ready", latencyMs: Date.now() - started });
+  } catch (err) {
+    console.error("[ready] database unavailable", err);
+    return c.json({ ok: false, worker: "ready", database: "unavailable", latencyMs: Date.now() - started }, 503);
+  }
+});
+
 export default r;

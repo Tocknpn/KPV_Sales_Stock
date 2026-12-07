@@ -22,6 +22,15 @@ const r = newRouter();
 export const MANAGER_REOPEN_DAYS = 3;
 const withinManagerWindow = (date: string, today: string) => date >= addDays(today, -MANAGER_REOPEN_DAYS);
 
+// Cases only exist from their creation day onwards. `created_at` is an instant,
+// so compare its Laos business date with the calendar date being viewed.
+function existsOn(desk: Desk, date: string, today: string) {
+  // Legacy imported desks have a load timestamp rather than their real creation
+  // date; only user-created cases have a trustworthy creation stamp.
+  const created = laosDate(new Date(desk.created_at));
+  return !desk.created_by || created <= date;
+}
+
 function mayReopen(user: SessionUser, branchId: string, date: string, today: string) {
   return user.role === "admin" || (isManagerOf(user, branchId) && withinManagerWindow(date, today));
 }
@@ -183,7 +192,7 @@ r.get("/stock/desks", async (c) => {
     store.mainCases({ staffId: user.accountId }),
   ]);
   const myCases = new Set(mainCases.map((m) => m.desk_id));
-  const scopedDesks = branchId ? desks.filter((d) => d.branch_id === branchId) : desks;
+  const scopedDesks = (branchId ? desks.filter((d) => d.branch_id === branchId) : desks).filter((d) => existsOn(d, date, today));
   // The statuses read each branch's latest-day ledger rows; they also give the
   // "carried" rows below, so ledgerLatest is not read a second time.
   const { statuses, latestRows } = await loadBranchData(store, [...new Set(scopedDesks.map((d) => d.branch_id))], today, { skus, rules, config, desks });
@@ -442,8 +451,9 @@ export async function deskDetail(c: Ctx, store: Store, user: SessionUser, deskId
   // Three serial stages: the desk (and the access check), then every read that
   // needs only the desk and date, then what depends on those (the branch
   // statuses, the move tickets' day statuses, the carried SKUs).
-  const desk = await requireDesk(store, user, deskId);
   const today = businessDate(c.env);
+  const desk = await requireDesk(store, user, deskId);
+  if (!existsOn(desk, date, today)) throw new HttpError(404, "This case did not exist on that date", "DESK_NOT_STARTED");
   const [branches, skus, days, ledgerRows, staffAccounts, weights, config, previousDays, incoming, outgoing, incomingToday, allDesks, goldRow, types, rules, pastPrices] = await Promise.all([
     store.branches(),
     store.skus(),
