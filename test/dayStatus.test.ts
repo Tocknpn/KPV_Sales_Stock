@@ -61,6 +61,11 @@ describe("buildDayStatus", () => {
     expect(s).toMatchObject({ tier: "on_track", streak: 0, daysBehind: 0, lastDoneDate: null });
   });
 
+  it("a fresh baseline opening today starts tracking today, not when the old case was created", () => {
+    const s = run([{ ledger_date: TODAY, status: "opening", done_at: null, done_by: null }]);
+    expect(s).toMatchObject({ tier: "on_track", streak: 0, daysBehind: 0, lastDoneDate: null });
+  });
+
   it("an unfinished (check_in) earlier day counts as behind", () => {
     const s = run([done(addDays(TODAY, -3)), open(addDays(TODAY, -2), "check_in"), open(addDays(TODAY, -1), "final_stock")]);
     expect(s.daysBehind).toBe(2);
