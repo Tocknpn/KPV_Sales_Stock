@@ -11,6 +11,7 @@ import { loadBranchData, loadBranchStatuses } from "../replenishment";
 import { resolveGoldPrice, priceOn } from "../goldPrice";
 import { buildCaseHistory } from "../caseHistory";
 import { listHaving } from "../cachedStore";
+import { snapshotStore } from "../stockReadSnapshot";
 import { bahtOf, valueLak, buildDeskCards, buildDeskDetail, buildCalendarMonth, carryQty, computeClosing, parseQty, stepFields, validateDeskDay } from "../logic";
 import type { Desk, DeskDay, LedgerRow, MasterSku, SessionUser, StaffAccount, Transfer } from "../types";
 
@@ -169,11 +170,12 @@ async function closeDeskDay(store: Store, user: SessionUser, desk: Desk, date: s
 // Desk cards + calendar
 // ---------------------------------------------------------------------------
 r.get("/stock/desks", async (c) => {
-  const store = storeFor(c);
+  const rawStore = storeFor(c);
   const user = c.get("user");
   const today = businessDate(c.env);
   const date = requireDate(c.req.query("date"), today);
   const branchId = scopeBranch(user, c.req.query("branchId") || undefined);
+  const store = snapshotStore(rawStore, await rawStore.stockReadSnapshot({ kind: "cards", branchId, date, today, staffId: user.accountId }));
   const [desks, branches, skus, days, ledgerRows, staffAccounts, config, openEarlier, history, closed, goldRow, rules, mainCases] = await Promise.all([
     store.desks(),
     store.branches(),
@@ -535,16 +537,20 @@ export async function deskDetail(c: Ctx, store: Store, user: SessionUser, deskId
 // ?date=latest resolves to the desk's most recent recorded day — "what is on
 // this desk right now" for screens that are not tied to one date.
 r.get("/stock/desk/:deskId", async (c) => {
-  const store = storeFor(c);
+  const rawStore = storeFor(c);
   const today = businessDate(c.env);
   const deskId = c.req.param("deskId");
+  // Authorize before asking the database for the larger read model. This keeps
+  // an unauthorised case id from causing a costly snapshot (or revealing even
+  // metadata through timing).
+  await requireDesk(rawStore, c.get("user"), deskId);
   let date: string;
   if (c.req.query("date") === "latest") {
-    await requireDesk(store, c.get("user"), deskId);
-    date = (await store.latestDeskDays({ deskId }))[0]?.ledger_date ?? today;
+    date = (await rawStore.latestDeskDays({ deskId }))[0]?.ledger_date ?? today;
   } else {
     date = requireDate(c.req.query("date"), today);
   }
+  const store = snapshotStore(rawStore, await rawStore.stockReadSnapshot({ kind: "detail", deskId, date, today, staffId: c.get("user").accountId }));
   return c.json(await deskDetail(c, store, c.get("user"), deskId, date));
 });
 
@@ -722,6 +728,49 @@ r.post("/stock/desk/:deskId/entries", async (c) => {
   // The old last-write-wins `rows` body is gone: its partial upsert fires the
   // database's BEFORE INSERT negative guard on the proposed row. Use `changes`.
   throw new HttpError(400, "Send the entries as changes: [{sku_id, field, from, to}]", "USE_CHANGES");
+});
+
+// Stock In is a running daily total.  Staff add only the new delivery, so a
+// later delivery cannot accidentally replace an earlier one.  A correction is
+// still possible before Done, but requires a reason and leaves an audit record.
+async function stockInRow(c: Ctx) {
+  const store = storeFor(c);
+  const user = c.get("user");
+  const body = await readBody(c);
+  const today = businessDate(c.env);
+  const date = requireDate(body.date, today);
+  const desk = await requireDesk(store, user, c.req.param("deskId"));
+  const day = await requireOpenDay(store, user, desk.desk_id, date, today);
+  const skuId = String(body.skuId ?? "");
+  const row = (await store.ledger({ date, deskId: desk.desk_id })).find((item) => item.sku_id === skuId && !item.excluded);
+  if (!row) throw new HttpError(400, "SKU is not on this case for this date", "ROW_NOT_FOUND", { sku_id: skuId });
+  if (!stepFields(day.status, day.stock_out_mode ?? "dynamic").includes("stock_in")) {
+    throw new HttpError(409, `stock_in cannot be entered while the day is ${day.status}`, "FIELD_NOT_IN_STEP", { sku_id: skuId, field: "stock_in", status: day.status });
+  }
+  return { store, user, body, date, desk, row };
+}
+
+r.post("/stock/desk/:deskId/stock-in", async (c) => {
+  const { store, user, body, date, desk, row } = await stockInRow(c);
+  const qty = parseQty(body.qty);
+  if (qty === null || qty <= 0) throw new HttpError(400, "Stock In must be a whole number above 0", "BAD_QTY");
+  const next = row.stock_in + qty;
+  const result = await store.applyLedgerChanges({ ledger_date: date, desk_id: desk.desk_id, sku_id: row.sku_id }, [{ field: "stock_in", from: row.stock_in, to: next }]);
+  if (!result.ok) throw new HttpError(409, "This item was changed on another device", "ROW_CHANGED", { row: result.row });
+  await audit(store, user, "stock_in.add", `${desk.desk_id}/${date}/${row.sku_id}`, { added: qty, from: row.stock_in, to: next }, { branchId: desk.branch_id, deskId: desk.desk_id });
+  return c.json({ ok: true, row: result.row });
+});
+
+r.patch("/stock/desk/:deskId/stock-in", async (c) => {
+  const { store, user, body, date, desk, row } = await stockInRow(c);
+  const total = parseQty(body.total);
+  const reason = String(body.reason ?? "").trim();
+  if (total === null) throw new HttpError(400, "Stock In total must be a whole number, 0 or more", "BAD_QTY");
+  if (reason.length < 3) throw new HttpError(400, "A correction reason is required", "REASON_REQUIRED");
+  const result = await store.applyLedgerChanges({ ledger_date: date, desk_id: desk.desk_id, sku_id: row.sku_id }, [{ field: "stock_in", from: row.stock_in, to: total }]);
+  if (!result.ok) throw new HttpError(409, "This item was changed on another device", "ROW_CHANGED", { row: result.row });
+  await audit(store, user, "stock_in.correct", `${desk.desk_id}/${date}/${row.sku_id}`, { reason, from: row.stock_in, to: total }, { branchId: desk.branch_id, deskId: desk.desk_id });
+  return c.json({ ok: true, row: result.row });
 });
 
 // ---------------------------------------------------------------------------

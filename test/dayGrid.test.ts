@@ -47,21 +47,21 @@ describe("day grid", () => {
     expect(closingOf(bare)).toBe(10);
   });
 
-  it("opening step: only stock_in, plus opening on a new row", () => {
-    expect(sorted(editableFor("opening", "dynamic", row({ opening_editable: false })))).toEqual(["stock_in"]);
-    expect(sorted(editableFor("opening", "dynamic", row({ opening_editable: true })))).toEqual(["opening_qty", "stock_in"]);
+  it("opening step: only an editable Opening Balance takes direct input", () => {
+    expect(sorted(editableFor("opening", "dynamic", row({ opening_editable: false })))).toEqual([]);
+    expect(sorted(editableFor("opening", "dynamic", row({ opening_editable: true })))).toEqual(["opening_qty"]);
     const html = renderRow(row({ opening_editable: true }), { status: "opening", mode: "dynamic" });
     expect(html).toContain('data-field="opening_qty"');
-    expect(html).toContain('data-field="stock_in"');
+    expect(html).not.toContain('data-field="stock_in"');
     expect(html).not.toContain('data-field="retail_sale"');
   });
 
-  it("check_in step: stock_in and the four outs; opening never", () => {
-    const fields = ["destock", "retail_sale", "stock_in", "wholesale", "withdraw"];
+  it("check_in step: stock in is a protected total; only out fields are typed", () => {
+    const fields = ["destock", "retail_sale", "wholesale", "withdraw"];
     expect(sorted(editableFor("check_in", "dynamic", row()))).toEqual(fields);
     expect(sorted(editableFor("check_in", "dynamic", row({ opening_editable: true })))).toEqual(fields);
     expect(sorted(editableFor("final_stock", "dynamic", row()))).toEqual(fields);
-    expect(sorted(editableFor("check_in", "single", row()))).toEqual(["stock_in", "stock_out_single"]);
+    expect(sorted(editableFor("check_in", "single", row()))).toEqual(["stock_out_single"]);
     expect(editableFor("done", "dynamic", row()).size).toBe(0);
     const html = renderRow(row(), { status: "check_in", mode: "dynamic" });
     expect(html).not.toContain('data-field="opening_qty"');

@@ -23,6 +23,9 @@ export default defineConfig({
           name: 'unit',
           include: ['**/*.test.{ts,tsx}'],
           exclude: ['**/node_modules/**', '**/dist/**', 'test/sql/**'],
+          // Unit routes deliberately share the resettable DemoStore singleton.
+          // Do not overlap files that mutate it, or audit assertions race.
+          fileParallelism: false,
           ...timeouts,
         },
       },

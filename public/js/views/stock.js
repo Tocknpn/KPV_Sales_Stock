@@ -1,6 +1,6 @@
 import { api } from "../api.js";
 import { state, branchName } from "../state.js";
-import { toast, openSheet, closeSheet, openActionSheet } from "../ui.js";
+import { toast, toastAction, openSheet, closeSheet, openActionSheet } from "../ui.js";
 import { fmtBaht, fmtInt, fmtDate, escapeHtml, fmtClock, fmtLaosStamp, laosDateOf, flameIcon, SHOW_VALUE } from "../util.js";
 import { t, tf } from "../i18n.js";
 import { renderCalendar } from "../calendar.js";
@@ -161,7 +161,18 @@ async function refreshCards(showLoading = true) {
   const cached = cardsCache?.key === key ? cardsCache : null;
   if (cached) paintCards(cached);
   else if (showLoading) root.innerHTML = skeletonCards();
-  const data = await api.deskCards(state.stock.date, state.stock.branch);
+  let data;
+  try {
+    data = await api.deskCards(state.stock.date, state.stock.branch);
+  } catch (err) {
+    // Reads are safe to retry, but the browser never retries them silently.
+    // Ask the public probe once so staff see whether the Worker/database has
+    // recovered, then offer an explicit reload. Cached cards stay visible.
+    const ready = await api.ready().catch(() => null);
+    if (!cached) renderStockRecovery(root, err, ready);
+    else toastAction(`${t("stock.reconnecting")} — ${err.message}`, t("exec.retry"), () => refreshCards(false).catch(() => {}));
+    throw err;
+  }
   // The user may have switched date or branch while this loaded.
   if (key !== `${state.stock.branch}|${state.stock.date}`) return;
   const sig = JSON.stringify(data);
@@ -169,6 +180,21 @@ async function refreshCards(showLoading = true) {
   cardsCache = { key, sig, ...data };
   if (!unchanged) paintCards(data);
   flashFinishedCard(data.desks);
+}
+
+function renderStockRecovery(root, err, ready) {
+  const detail = ready?.ok
+    ? tf("stock.readyAgain", { ms: Math.round(ready.latencyMs ?? 0) })
+    : err.code === "NETWORK_UNAVAILABLE"
+      ? t("stock.offline")
+      : t("stock.serverUnavailable");
+  root.innerHTML = `
+    <section class="card mx-auto mt-8 max-w-sm p-6 text-center">
+      <p class="text-base font-extrabold text-gray-900">${t("stock.reconnecting")}</p>
+      <p class="mt-2 text-sm text-gray-600">${escapeHtml(detail)}</p>
+      <button data-retry-stock class="btn-primary mt-5 w-full">${t("exec.retry")}</button>
+    </section>`;
+  root.querySelector("[data-retry-stock]").addEventListener("click", () => refreshCards(true).catch(() => {}));
 }
 
 // The day's data starts loading on pointerdown, 100–300 ms before the click
@@ -184,7 +210,7 @@ function prefetchDetail(deskId, date) {
   prefetched = { key, promise, at: Date.now() };
 }
 
-function loadDetail(deskId, date) {
+async function loadDetail(deskId, date) {
   const p = prefetched;
   prefetched = null;
   if (p?.key === `${deskId}|${date}` && Date.now() - p.at < PREFETCH_MS) return p.promise;
@@ -460,14 +486,26 @@ async function openDeskDetail(deskCard, { fromRoute = false, tab, detail, view =
   }
   hideFab();
   const date = detailDate(deskCard, view);
-  await mountDay(deskCard, state.stock.date, dayHooks(deskCard, { view, draft }), {
-    tab: tab === "history" ? "history" : undefined,
-    view,
-    draft,
-    detail,
-    // A draft is re-read as a draft: GET would answer "no day" for that date.
-    load: () => (draft ? api.checkInDraft(deskCard.desk_id, date).then((r) => r.detail) : loadDetail(deskCard.desk_id, date)),
-  });
+  try {
+    await mountDay(deskCard, state.stock.date, dayHooks(deskCard, { view, draft }), {
+      tab: tab === "history" ? "history" : undefined,
+      view,
+      draft,
+      detail,
+      // A draft is re-read as a draft: GET would answer "no day" for that date.
+      load: () => (draft ? api.checkInDraft(deskCard.desk_id, date).then((r) => r.detail) : loadDetail(deskCard.desk_id, date)),
+    });
+  } catch (err) {
+    // Draft preview is a POST, so it must never be retried automatically or
+    // through this recovery action. Normal detail is a safe GET and can be
+    // manually re-opened without replaying a save.
+    if (!draft) {
+      const ready = await api.ready().catch(() => null);
+      const note = ready?.ok ? tf("stock.readyAgain", { ms: Math.round(ready.latencyMs ?? 0) }) : t("stock.reconnecting");
+      toastAction(note, t("exec.retry"), () => openDeskDetail(deskCard, { fromRoute: true, tab, view }).catch(() => {}));
+    }
+    throw err;
+  }
 }
 
 // What the day screen needs from this file: the SKU picker (shared with

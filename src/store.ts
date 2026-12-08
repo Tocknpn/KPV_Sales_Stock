@@ -84,6 +84,38 @@ export type ApplyResult =
   | { ok: true; row: LedgerRow }
   | { ok: false; code: "ROW_CHANGED" | "ROW_NOT_FOUND"; row?: LedgerRow };
 
+// A single, screen-scoped database read.  It is deliberately only used by
+// stock-card/detail GET routes: writes retain their small, explicit calls and
+// compare-and-set semantics.
+export interface StockReadSnapshot {
+  desks: Desk[];
+  branches: Branch[];
+  skus: MasterSku[];
+  staffAccounts: StaffAccount[];
+  weights: SkuWeight[];
+  types: SkuType[];
+  config: SystemConfig;
+  goldRow: GoldPriceRow | null;
+  goldHistory: GoldPriceSnapshot[];
+  rules: ReplenishmentRule[];
+  mainCases: StaffMainCase[];
+  branchSkus: BranchSku[];
+  days: DeskDay[];
+  ledgerRows: LedgerRow[];
+  transfers: Transfer[];
+  documents: DocumentRecord[];
+  closedDays: ClosedDay[];
+}
+
+export interface StockReadInput {
+  kind: "cards" | "detail";
+  branchId?: string;
+  deskId?: string;
+  date: string;
+  today: string;
+  staffId: string;
+}
+
 export interface LedgerFilter {
   date?: string;
   from?: string;
@@ -180,6 +212,7 @@ export interface RuleInput extends RuleTarget {
 }
 
 export interface Store {
+  stockReadSnapshot(input: StockReadInput): Promise<StockReadSnapshot>;
   branches(): Promise<Branch[]>;
   desks(): Promise<Desk[]>;
   createDesk(input: NewDesk): Promise<Desk>;
@@ -357,12 +390,15 @@ const SKU_DEFAULTS = {
 // Demo (in-memory) store
 // ============================================================================
 export class DemoStore implements Store {
+  // PostgreSQL orders audit rows deterministically inside one transaction.
+  // The demo store needs an equivalent ordering key: every write otherwise has
+  // the same pinned timestamp and random UUID ordering makes audit pages flaky.
   private idSeq = 0;
-  constructor(public db: DemoData, private actor?: Actor) {}
+  constructor(public db: DemoData, private actor?: Actor, private readonly auditState = { sequence: 0 }) {}
 
   // A thin view over the same data that attributes its writes to `actor`.
   withActor(actor: Actor | undefined): DemoStore {
-    const view = new DemoStore(this.db, actor);
+    const view = new DemoStore(this.db, actor, this.auditState);
     view.idSeq = this.idSeq;
     return view;
   }
@@ -383,7 +419,7 @@ export class DemoStore implements Store {
     const actorId = this.actor && "id" in this.actor ? this.actor.id : null;
     const account = actorId ? this.db.staffAccounts.find((a) => a.id === actorId) : undefined;
     const entry = auditEntry(table, op, strip(oldRow), strip(newRow), { actor: this.actor, name: account?.display_name, role: account?.role });
-    if (entry) this.db.audit.unshift({ id: crypto.randomUUID(), created_at: this.now(), ...entry });
+    if (entry) this.db.audit.unshift({ id: crypto.randomUUID(), created_at: this.auditNow(), ...entry });
   }
 
   private newId(prefix: string) {
@@ -394,6 +430,9 @@ export class DemoStore implements Store {
     // on that same date instead of leaking the host machine clock into tests.
     const latest = this.db.ledger.reduce((date, row) => (row.ledger_date > date ? row.ledger_date : date), "1970-01-01");
     return `${latest}T12:00:00.000Z`;
+  }
+  private auditNow() {
+    return new Date(Date.parse(this.now()) + this.auditState.sequence++).toISOString();
   }
   private dayStatus(deskId: string, date: string) {
     return this.db.deskDays.find((d) => d.desk_id === deskId && d.ledger_date === date)?.status ?? null;
@@ -406,6 +445,30 @@ export class DemoStore implements Store {
 
   async branches() {
     return this.db.branches;
+  }
+
+  async stockReadSnapshot(_input: StockReadInput): Promise<StockReadSnapshot> {
+    // The test/demo store has the same one-read contract as the RPC.  Clone so
+    // route calculations cannot mutate the shared in-memory database.
+    return structuredClone({
+      desks: this.db.desks,
+      branches: this.db.branches,
+      skus: this.db.skus,
+      staffAccounts: this.db.staffAccounts,
+      weights: this.db.skuWeights,
+      types: this.db.skuTypes,
+      config: this.db.config,
+      goldRow: this.db.goldPrice,
+      goldHistory: this.db.goldHistory,
+      rules: this.db.rules,
+      mainCases: this.db.mainCases,
+      branchSkus: this.db.branchSkus,
+      days: this.db.deskDays,
+      ledgerRows: this.db.ledger,
+      transfers: this.db.transfers,
+      documents: this.db.documents,
+      closedDays: this.db.closedDays,
+    });
   }
   async desks() {
     return this.db.desks;
@@ -1269,7 +1332,7 @@ export class DemoStore implements Store {
   }
 
   async audit(entry: Omit<AuditEntry, "id" | "created_at">) {
-    this.db.audit.unshift({ id: crypto.randomUUID(), created_at: this.now(), ...entry });
+    this.db.audit.unshift({ id: crypto.randomUUID(), created_at: this.auditNow(), ...entry });
   }
   async reopenedDates(deskIds: string[], from: string, to: string) {
     return reopenedDatesFrom(this.db.audit, deskIds, from, to);
@@ -1302,6 +1365,7 @@ const enc = encodeURIComponent;
 // call is abandoned after this and answered as UNAVAILABLE, so the screen says
 // "try again" instead of the Worker being killed mid-request.
 const UPSTREAM_TIMEOUT_MS = 15_000;
+const SLOW_SUPABASE_MS = 1_000;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 class SupabaseStore implements Store {
@@ -1310,6 +1374,17 @@ class SupabaseStore implements Store {
   constructor(url: string, key: string, private actor?: Actor) {
     this.url = url.replace(/\/+$/, "");
     this.key = key;
+  }
+
+  async stockReadSnapshot(input: StockReadInput): Promise<StockReadSnapshot> {
+    return this.rpc<StockReadSnapshot>("stock_read_snapshot", {
+      p_kind: input.kind,
+      p_branch: input.branchId ?? null,
+      p_desk: input.deskId ?? null,
+      p_date: input.date,
+      p_today: input.today,
+      p_staff: input.staffId,
+    });
   }
 
   private async send(path: string, init?: RequestInit): Promise<Response> {
@@ -1324,6 +1399,7 @@ class SupabaseStore implements Store {
     // the database may have been cold).
     const method = (init?.method ?? "GET").toUpperCase();
     const attempts = method === "GET" ? 2 : 1;
+    const startedAt = Date.now();
     let res: Response | null = null;
     for (let attempt = 1; attempt <= attempts; attempt++) {
       try {
@@ -1342,14 +1418,29 @@ class SupabaseStore implements Store {
             ...(init?.headers ?? {}),
           },
         });
+        // A saturated/free-tier upstream can answer 429/5xx before it is ready.
+        // Reads are idempotent, so make one jittered retry here (the sole retry
+        // owner); writes never take this path a second time.
+        if ((res.status === 429 || res.status >= 500) && attempt < attempts) {
+          await res.body?.cancel().catch(() => undefined);
+          await sleep(100 + Math.floor(Math.random() * 200));
+          continue;
+        }
         break;
       } catch (err) {
         const cause = (err as Error).name === "TimeoutError" ? `timed out after ${UPSTREAM_TIMEOUT_MS / 1000}s` : (err as Error).message;
-        if (attempt === attempts) throw new StoreError("UNAVAILABLE", `${method} ${table} failed: ${cause} (${where})`);
-        await sleep(150);
+        if (attempt === attempts) {
+          console.warn("[supabase]", { method, table, attempts: attempt, elapsedMs: Date.now() - startedAt, outcome: "network_error" });
+          throw new StoreError("UNAVAILABLE", `${method} ${table} failed: ${cause} (${where})`);
+        }
+        await sleep(100 + Math.floor(Math.random() * 200));
       }
     }
     const response = res!;
+    const elapsedMs = Date.now() - startedAt;
+    if (elapsedMs >= SLOW_SUPABASE_MS || response.status >= 400) {
+      console.warn("[supabase]", { method, table, attempts, elapsedMs, status: response.status, outcome: response.ok ? "slow" : "http_error" });
+    }
     // 5xx and 429 are "not now", not "your data is wrong": they answer as a
     // retryable UNAVAILABLE (503), never as a bare 500 the screens cannot explain.
     if (response.status >= 500 || response.status === 429) {

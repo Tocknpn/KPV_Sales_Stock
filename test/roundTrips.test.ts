@@ -27,19 +27,12 @@ const stagesOf = (calls: { stage: number }[]) => new Set(calls.map((c) => c.stag
 const report = (label: string) => console.log(`[round trips] ${label}: ${all.length} calls in ${stagesOf(all)} stages: ${all.map((c) => `${c.stage}:${c.method}`).join(" ")}`);
 
 describe("round trips", () => {
-  // Before: 24 calls in 5 stages. The 30 s shared cache (Supabase only) also
-  // skips skus, skuTypes, skuWeights, branches and config when warm. The
-  // previous day's ledger (which rows were added today) is read on every day,
-  // in the last stage, so it adds a call but no stage.
-  it("GET desk detail: at most 21 calls (16 with a warm shared cache) in at most 3 serial stages", async () => {
+  it("GET desk detail uses the bounded read model (five database calls or fewer)", async () => {
     const staff = await asStaff("B-MM");
     const res = await call(staff, "GET", `/stock/desk/MM-D01?date=${TODAY}`);
     expect(res.status).toBe(200);
     report("desk detail (today)");
-    expect(all.length).toBeLessThanOrEqual(21);
-    const shared = new Set(["skus", "skuTypes", "skuWeights", "branches", "config"]);
-    expect(all.filter((c) => !shared.has(c.method)).length).toBeLessThanOrEqual(16);
-    expect(stagesOf(all)).toBeLessThanOrEqual(3);
+    expect(all.length).toBeLessThanOrEqual(5);
   });
 
   it("GET desk detail of an opening day: still at most 3 stages", async () => {
@@ -51,15 +44,12 @@ describe("round trips", () => {
     expect(stagesOf(all)).toBeLessThanOrEqual(3);
   });
 
-  // Before: 21 calls in 4 stages.
-  it("GET /stock/desks: at most 2 stages, one memoised read per list, no second ledgerLatest", async () => {
+  it("GET /stock/desks uses the bounded read model (three database calls or fewer)", async () => {
     const staff = await asStaff("B-MM");
     const res = await call(staff, "GET", `/stock/desks?date=${TODAY}`);
     expect(res.status).toBe(200);
     report("home list");
-    expect(stagesOf(all)).toBeLessThanOrEqual(2);
-    for (const m of ["skus", "config", "desks", "rules"]) expect(all.filter((c) => c.method === m).length, m).toBeLessThanOrEqual(1);
-    expect(all.filter((c) => c.method === "ledgerLatest").length).toBe(1);
+    expect(all.length).toBeLessThanOrEqual(3);
   });
 
   it("POST check-in (with its detail)", async () => {

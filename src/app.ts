@@ -9,7 +9,17 @@ import { isLive, isValidDate } from "./time";
 import { cachedStore, listHaving } from "./cachedStore";
 import { dataMode } from "./dataMode";
 
-export type AppEnv = { Bindings: Env; Variables: { user: SessionUser } };
+export type AppEnv = {
+  Bindings: Env;
+  Variables: {
+    user: SessionUser;
+    // Attached by the top-level API middleware.  Keeping this per request is
+    // important: Worker isolates serve concurrent requests, so module globals
+    // would mix two users' database-call counts.
+    requestId?: string;
+    dbCalls?: number;
+  };
+};
 export type Ctx = Context<AppEnv>;
 
 // Tests only: wraps the raw store each request uses (to count its calls).
@@ -29,7 +39,20 @@ export function storeFor(c: Ctx): Store {
   if (known && known.actorId === actorId) return known.store;
   const raw = getStore(c.env, actorId ? { id: actorId } : undefined);
   const inner = storeTestHooks.wrap ? storeTestHooks.wrap(raw) : raw;
-  const store = cachedStore(inner, isLive(c.env) ? { sharedKey: `${dataMode(c.env)}|${c.env.SUPABASE_URL}` } : {});
+  // Count actual Store operations, below the request memo/cache layer. This
+  // is the number that matters for Supabase free-tier pressure; cache hits do
+  // not inflate it. Individual Supabase logs name the table/RPC and duration.
+  const traced = new Proxy(inner, {
+    get(target, prop, receiver) {
+      const value = Reflect.get(target, prop, receiver);
+      if (typeof value !== "function" || typeof prop !== "string") return value;
+      return async (...args: unknown[]) => {
+        c.set("dbCalls", (c.get("dbCalls") ?? 0) + 1);
+        return value.apply(target, args);
+      };
+    },
+  });
+  const store = cachedStore(traced, isLive(c.env) ? { sharedKey: `${dataMode(c.env)}|${c.env.SUPABASE_URL}` } : {});
   requestStores.set(c, { actorId, store });
   return store;
 }

@@ -20,6 +20,29 @@ import type { Env } from "./types";
 // sent: other websites cannot call this API from a browser.
 export const app = newRouter();
 
+// One compact line per API request makes Cloudflare's free observability useful
+// without storing customer data.  The request ID is also returned to the
+// browser, so a user can include it in a support report.
+app.use("/api/*", async (c, next) => {
+  const requestId = crypto.randomUUID();
+  const started = Date.now();
+  c.set("requestId", requestId);
+  c.set("dbCalls", 0);
+  c.header("X-Request-ID", requestId);
+  try {
+    await next();
+  } finally {
+    console.info("[request]", {
+      requestId,
+      route: c.req.path,
+      method: c.req.method,
+      status: c.res.status,
+      elapsedMs: Date.now() - started,
+      dbCalls: c.get("dbCalls") ?? 0,
+    });
+  }
+});
+
 // Public + login routes first (each guards itself), then everything else
 // sits behind one requireAuth.
 app.route("/api", authRoutes);

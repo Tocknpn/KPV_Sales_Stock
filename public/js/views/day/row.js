@@ -42,12 +42,13 @@ export function columnsFor(mode) {
 
 /**
  * The fields this row takes input for in this step. Mirrors the server's
- * stepFields: opening -> stock_in (+ opening_qty on a newly added row);
- * check_in / final_stock -> the mode's columns; anything else -> none.
+ * Opening Balance is typed only for a new/reset-day row. Stock In is shown as
+ * a daily total and changed through the explicit Add Stock In action, so a new
+ * delivery never overwrites the existing total by mistake.
  */
 export function editableFor(status, mode, row) {
-  if (status === "opening") return new Set(row?.opening_editable ? ["stock_in", "opening_qty"] : ["stock_in"]);
-  if (status === "check_in" || status === "final_stock") return new Set(columnsFor(mode));
+  if (status === "opening") return new Set(row?.opening_editable ? ["opening_qty"] : []);
+  if (status === "check_in" || status === "final_stock") return new Set(columnsFor(mode).filter((field) => field !== "stock_in"));
   return new Set();
 }
 

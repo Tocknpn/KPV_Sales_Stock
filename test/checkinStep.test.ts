@@ -17,6 +17,8 @@ const confirm = (s: any) => call(s, "POST", `/stock/desk/${DESK}/transition`, { 
 const change = (s: any, sku_id: string, field: string, to: unknown) =>
   call(s, "POST", `/stock/desk/${DESK}/entries`, { date: TODAY, changes: [{ sku_id, field, to }] });
 const addSku = (s: any, item: Record<string, unknown>) => call(s, "POST", `/stock/desk/${DESK}/sku`, { date: TODAY, items: [item] });
+const addStockIn = (s: any, skuId: string, qty: number) => call(s, "POST", `/stock/desk/${DESK}/stock-in`, { date: TODAY, skuId, qty });
+const correctStockIn = (s: any, skuId: string, total: number, reason: string) => call(s, "PATCH", `/stock/desk/${DESK}/stock-in`, { date: TODAY, skuId, total, reason });
 
 describe("check-in opening step", () => {
   it("check-in opens the day in the opening step with yesterday's closing as opening", async () => {
@@ -42,6 +44,20 @@ describe("check-in opening step", () => {
     expect(refused.status).toBe(409);
     expect(refused.json.code).toBe("FIELD_NOT_IN_STEP");
     expect(refused.json).toMatchObject({ sku_id: "NK-011", field: "retail_sale", status: "opening" });
+  });
+
+  it("adds later Stock In to the existing daily total and audits corrections with a reason", async () => {
+    const staff = await asStaff("B-MM");
+    await checkin(staff);
+    expect((await addStockIn(staff, "NK-011", 15)).json.row.stock_in).toBe(15);
+    await confirm(staff);
+    expect((await addStockIn(staff, "NK-011", 5)).json.row.stock_in).toBe(20);
+
+    const missingReason = await correctStockIn(staff, "NK-011", 18, "");
+    expect(missingReason.status).toBe(400);
+    expect(missingReason.json.code).toBe("REASON_REQUIRED");
+    expect((await correctStockIn(staff, "NK-011", 18, "Counted two too many")).json.row.stock_in).toBe(18);
+    expect(rowOf(await detailOf(staff), "NK-011").stock_in).toBe(18);
   });
 
   it("opening step: a newly added SKU takes an opening and it can be edited", async () => {

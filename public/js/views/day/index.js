@@ -687,17 +687,66 @@ function openMenu() {
   // the way out of a ① tapped by mistake (before 2026-12-01 that was final).
   const discard = S?.status === "opening" && !S.draft ? [{ label: t("day.discard"), value: "discard" }] : [];
   // A Done day is read-only: only Case info is offered there.
+  const stockIn = S && !S.readOnly && S.status !== "done" ? [{ label: t("day.addStockIn"), value: "stock-in" }, { label: t("day.correctStockIn"), value: "correct-stock-in" }] : [];
   const options = S?.readOnly
     ? [info, ...discard]
-    : [info, ...discard, { label: t("stock.addSku"), value: "add" }, { label: t("day.removeItem"), value: "remove" }, { label: t("day.safeDrop"), value: "safe" }];
+    : [info, ...discard, { label: t("stock.addSku"), value: "add" }, ...stockIn, { label: t("day.removeItem"), value: "remove" }, { label: t("day.safeDrop"), value: "safe" }];
   openActionSheet(t("day.menu"), options, async (opt) => {
     if (!S) return;
     if (opt.value === "info") return openCaseInfoSheet(S.ctx);
     if (opt.value === "safe") return openSafeDropSheet(S.ctx);
     if (opt.value === "remove") return openRemoveItemSheet(S.ctx);
     if (opt.value === "add") return addSkus();
+    if (opt.value === "stock-in") return openStockInSheet(false);
+    if (opt.value === "correct-stock-in") return openStockInSheet(true);
     if (opt.value === "discard") return discardDay();
   });
+}
+
+// Add a new delivery instead of editing the accumulated Stock In number in
+// the grid. Correction is deliberately separate and always records a reason.
+async function openStockInSheet(correction) {
+  if (!S || S.readOnly) return;
+  const screen = S;
+  await screen.queue.flushAll();
+  const rows = screen.rows.filter((row) => !row.excluded);
+  if (!rows.length) return toast(t("stock.noRows"), "error");
+  const options = rows.map((row) => `<option value="${escapeHtml(row.sku_id)}">${escapeHtml(skuName(row))} (${fmtInt(row.stock_in)} ${t("grid.in")})</option>`).join("");
+  openSheet(
+    `
+      <label class="mb-1 block text-sm font-bold text-gray-700">${t("grid.sku")}</label>
+      <select data-sku class="input-filled mb-3 text-base">${options}</select>
+      <label class="mb-1 block text-sm font-bold text-gray-700">${correction ? t("day.stockInTotal") : t("day.stockInQty")}</label>
+      <input data-qty type="number" min="0" step="1" inputmode="numeric" class="input-filled text-base" value="${correction ? rows[0].stock_in : ""}">
+      ${correction ? `<label class="mb-1 mt-3 block text-sm font-bold text-gray-700">${t("day.correctionReason")}</label><textarea data-reason rows="2" maxlength="200" class="input-filled text-base"></textarea>` : ""}
+      <button data-save class="btn-primary mt-4 w-full">${t("day.save")}</button>`,
+    {
+      title: correction ? t("day.correctStockIn") : t("day.addStockIn"),
+      onMount: (body) => {
+        const sku = body.querySelector("[data-sku]");
+        const qty = body.querySelector("[data-qty]");
+        sku.addEventListener("change", () => {
+          if (correction) qty.value = screen.rows.find((row) => row.sku_id === sku.value)?.stock_in ?? 0;
+        });
+        body.querySelector("[data-save]").addEventListener("click", async () => {
+          const value = clampQty(qty.value.trim() || 0);
+          try {
+            if (correction) {
+              await api.correctStockIn(screen.deskCard.desk_id, { date: screen.date, skuId: sku.value, total: value, reason: body.querySelector("[data-reason]").value });
+            } else {
+              if (value <= 0) return toast(t("err.BAD_QTY"), "error");
+              await api.addStockIn(screen.deskCard.desk_id, { date: screen.date, skuId: sku.value, qty: value });
+            }
+            closeSheet();
+            toast(t("day.saved"), "success");
+            await screen.hooks.reload?.();
+          } catch (err) {
+            toast(err.message || t("err.SERVER_ERROR"), "error");
+          }
+        });
+      },
+    }
+  );
 }
 
 // Menu → Discard: remove the day if nobody worked it. The server refuses

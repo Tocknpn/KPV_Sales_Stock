@@ -121,9 +121,15 @@ describe("the browser keeps what a failed request actually said", () => {
     }
   });
 
-  it("retries only safe reads and exposes the readiness probe", () => {
-    expect(api).toContain('const SAFE_READ_RETRIES = 1');
-    expect(api).toContain('const isSafeRead = (options) => !options.method || options.method === "GET"');
+  it("leaves retry ownership to the Worker and exposes the readiness probe", () => {
+    expect(api).not.toContain('const SAFE_READ_RETRIES = 1');
+    expect(api).not.toContain('const isSafeRead = (options) => !options.method || options.method === "GET"');
     expect(api).toContain('ready: () => request("/ready")');
+  });
+
+  it("emits structured slow or failed Supabase timing logs", () => {
+    const store = readFileSync(join(process.cwd(), "src", "store.ts"), "utf8");
+    expect(store).toContain('console.warn("[supabase]"');
+    expect(store).toContain('elapsedMs');
   });
 });
