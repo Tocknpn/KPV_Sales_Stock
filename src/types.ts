@@ -153,6 +153,7 @@ export interface LedgerRow {
   branch_id: string;
   sku_id: string;
   opening_qty: number;
+  before_start_stock_in?: number;
   stock_in: number;
   // Credited only by a confirmed incoming transfer/move — never typed by staff.
   transfer_in: number;
@@ -183,7 +184,7 @@ export interface LedgerRow {
 // Fields a route may change on a ledger row. transfer_in / transfer_out / move
 // are absent on purpose: they only change through Store.ledgerAdd.
 export type LedgerEntryPatch = Partial<
-  Pick<LedgerRow, "stock_in" | "retail_sale" | "wholesale" | "destock" | "withdraw" | "stock_out_single" | "performed_by" | "excluded" | "opening_qty">
+  Pick<LedgerRow, "before_start_stock_in" | "stock_in" | "retail_sale" | "wholesale" | "destock" | "withdraw" | "stock_out_single" | "performed_by" | "excluded" | "opening_qty">
 >;
 
 export type StaffRole = "staff" | "manager" | "admin";

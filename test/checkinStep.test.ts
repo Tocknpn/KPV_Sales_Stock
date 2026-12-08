@@ -34,12 +34,12 @@ describe("check-in opening step", () => {
     }
   });
 
-  it("opening step: stock_in saves, retail is refused", async () => {
+  it("opening step: before-start Stock In saves, retail is refused", async () => {
     const staff = await asStaff("B-MM");
     await checkin(staff);
-    const ok = await change(staff, "NK-011", "stock_in", 3);
+    const ok = await change(staff, "NK-011", "before_start_stock_in", 3);
     expect(ok.status).toBe(200);
-    expect(ok.json.rows[0].stock_in).toBe(3);
+    expect(ok.json.rows[0].before_start_stock_in).toBe(3);
     const refused = await change(staff, "NK-011", "retail_sale", 1);
     expect(refused.status).toBe(409);
     expect(refused.json.code).toBe("FIELD_NOT_IN_STEP");
@@ -49,9 +49,9 @@ describe("check-in opening step", () => {
   it("adds later Stock In to the existing daily total and audits corrections with a reason", async () => {
     const staff = await asStaff("B-MM");
     await checkin(staff);
-    expect((await addStockIn(staff, "NK-011", 15)).json.row.stock_in).toBe(15);
+    expect((await addStockIn(staff, "NK-011", 15)).json.row.before_start_stock_in).toBe(15);
     await confirm(staff);
-    expect((await addStockIn(staff, "NK-011", 5)).json.row.stock_in).toBe(20);
+    expect((await addStockIn(staff, "NK-011", 5)).json.row.stock_in).toBe(5);
 
     const missingReason = await correctStockIn(staff, "NK-011", 18, "");
     expect(missingReason.status).toBe(400);
@@ -84,7 +84,7 @@ describe("check-in opening step", () => {
   it("confirm moves opening -> check_in; then retail and withdraw save", async () => {
     const staff = await asStaff("B-MM");
     await checkin(staff);
-    await change(staff, "NK-011", "stock_in", 2);
+    await change(staff, "NK-011", "before_start_stock_in", 2);
     expect((await confirm(staff)).status).toBe(200);
     expect((await detailOf(staff)).status).toBe("check_in");
     expect((await change(staff, "NK-011", "retail_sale", 1)).status).toBe(200);
@@ -113,6 +113,33 @@ describe("check-in opening step", () => {
     expect(res.status).toBe(409);
     expect(res.json.code).toBe("FIELD_NOT_IN_STEP");
     expect(res.json).toMatchObject({ field: "opening_qty", status: "check_in" });
+  });
+
+  it("allows a reasoned Opening Balance correction today and records it", async () => {
+    const staff = await asStaff("B-MM");
+    await checkin(staff);
+    await confirm(staff);
+    const before = rowOf(await detailOf(staff), "NK-011").opening_qty;
+    const res = await call(staff, "PATCH", `/stock/desk/${DESK}/opening-balance`, {
+      date: TODAY,
+      reason: "Counted the cabinet again",
+      items: [{ sku_id: "NK-011", opening_qty: 11 }],
+    });
+    expect(res.status).toBe(200);
+    expect(res.json.changes).toEqual([{ sku_id: "NK-011", from: before, to: 11 }]);
+    expect(rowOf(await detailOf(staff), "NK-011").opening_qty).toBe(11);
+    const audit = (getStore({ DEMO_DATE: TODAY } as any) as any).db.audit;
+    expect(audit.some((entry: any) => entry.action === "opening_balance.edit" && entry.detail.reason === "Counted the cabinet again")).toBe(true);
+  });
+
+  it("refuses an Opening Balance correction without a reason", async () => {
+    const staff = await asStaff("B-MM");
+    await checkin(staff);
+    const res = await call(staff, "PATCH", `/stock/desk/${DESK}/opening-balance`, {
+      date: TODAY, reason: "", items: [{ sku_id: "NK-011", opening_qty: 11 }],
+    });
+    expect(res.status).toBe(400);
+    expect(res.json.code).toBe("REASON_REQUIRED");
   });
 
   it("two devices: adding a SKU with stock_in that the other device already added is refused, nothing written", async () => {

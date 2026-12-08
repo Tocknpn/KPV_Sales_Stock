@@ -17,7 +17,7 @@ import { skuSizeLabel, skuLabel } from "../../sku-groups.js";
 export const stockOutOf = (r) =>
   r.retail_sale + r.wholesale + r.destock + (r.withdraw ?? 0) + (r.stock_out_single ?? 0);
 export const closingOf = (r) =>
-  r.opening_qty + r.stock_in + r.transfer_in - r.transfer_out - r.move - stockOutOf(r) + (r.move_qty ?? 0);
+  r.opening_qty + (r.before_start_stock_in ?? 0) + r.stock_in + r.transfer_in - r.transfer_out - r.move - stockOutOf(r) + (r.move_qty ?? 0);
 // Old moves/transfers still on a row (past days): the server's legacy_move.
 export const legacyMoveOf = (r) =>
   r.legacy_move ?? (r.transfer_in ?? 0) - (r.transfer_out ?? 0) - (r.move ?? 0) + (r.move_qty ?? 0);
@@ -42,18 +42,18 @@ export function columnsFor(mode) {
 
 /**
  * The fields this row takes input for in this step. Mirrors the server's
- * Opening Balance is typed only for a new/reset-day row. Stock In is shown as
- * a daily total and changed through the explicit Add Stock In action, so a new
- * delivery never overwrites the existing total by mistake.
+ * The opening review takes a separate pre-start Stock In amount. Once
+ * check-in is confirmed, Stock In is the ordinary, direct daily field.
  */
 export function editableFor(status, mode, row) {
-  if (status === "opening") return new Set(row?.opening_editable ? ["opening_qty"] : []);
-  if (status === "check_in" || status === "final_stock") return new Set(columnsFor(mode).filter((field) => field !== "stock_in"));
+  if (status === "opening") return new Set(["before_start_stock_in", ...(row?.opening_editable ? ["opening_qty"] : [])]);
+  if (status === "check_in" || status === "final_stock") return new Set(columnsFor(mode));
   return new Set();
 }
 
 const LABEL = {
   opening_qty: "grid.open",
+  before_start_stock_in: "grid.in",
   stock_in: "grid.in",
   stock_out_single: "grid.out",
   retail_sale: "grid.retail",
@@ -99,7 +99,8 @@ const label = (r, field) => `${skuLabel(r)} · ${t(LABEL[field])}`;
 
 function qtyCell(r, field, editable, boxClass = BOX) {
   const v = r[field] ?? 0;
-  if (!editable) return `<div class="${boxClass}"><span class="${NUM} ${toneOf(field)}">${v}</span></div>`;
+  const beforeStart = field === "opening_qty" && (r.before_start_stock_in ?? 0) > 0 ? `<span class="text-[10px] font-extrabold text-success">+${r.before_start_stock_in}</span>` : "";
+  if (!editable) return `<div class="${boxClass}"><span class="${NUM} ${toneOf(field)}">${v}</span>${beforeStart}</div>`;
   return `
     <label class="${BOX} border-brand-200 bg-white focus-within:border-brand-500">
       <input data-field="${field}" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="5" enterkeyhint="next" autocomplete="off"
@@ -174,7 +175,10 @@ export function renderRow(r, view) {
       </div>
       ${qtyCell(r, "opening_qty", editable.has("opening_qty"), `${BOX} bg-gray-50`)}
       ${columnsFor(mode)
-        .map((f) => qtyCell(r, f, editable.has(f)))
+        .map((f) => {
+          const actual = f === "stock_in" && status === "opening" ? "before_start_stock_in" : f;
+          return qtyCell(r, actual, editable.has(actual));
+        })
         .join("")}
       ${closingCell(r)}
     </div>

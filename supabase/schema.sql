@@ -141,6 +141,7 @@ create table daily_stock_ledger (
   branch_id       text not null references branches(branch_id),
   sku_id          text not null references master_sku(sku_id),
   opening_qty     int not null default 0 check (opening_qty >= 0),
+  before_start_stock_in int not null default 0 check (before_start_stock_in >= 0),
   stock_in        int not null default 0 check (stock_in >= 0),
   transfer_in     int not null default 0 check (transfer_in >= 0),   -- confirmed incoming transfers/moves
   retail_sale     int not null default 0 check (retail_sale >= 0),
@@ -150,7 +151,7 @@ create table daily_stock_ledger (
   destock_note    text,
   move            int not null default 0 check (move >= 0),
   closing_qty     int generated always as
-                    (opening_qty + stock_in + transfer_in - retail_sale - wholesale - transfer_out - destock - move) stored,
+                    (opening_qty + before_start_stock_in + stock_in + transfer_in - retail_sale - wholesale - transfer_out - destock - move) stored,
   counted_qty     int check (counted_qty >= 0),
   counted_note    text,
   performed_by    uuid references staff_accounts(id),

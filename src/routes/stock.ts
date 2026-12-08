@@ -39,6 +39,7 @@ function mayReopen(user: SessionUser, branchId: string, date: string, today: str
 function hasActivity(row: LedgerRow) {
   return (
     row.opening_qty !== 0 ||
+    (row.before_start_stock_in ?? 0) !== 0 ||
     row.stock_in !== 0 ||
     row.transfer_in !== 0 ||
     row.retail_sale !== 0 ||
@@ -744,33 +745,72 @@ async function stockInRow(c: Ctx) {
   const skuId = String(body.skuId ?? "");
   const row = (await store.ledger({ date, deskId: desk.desk_id })).find((item) => item.sku_id === skuId && !item.excluded);
   if (!row) throw new HttpError(400, "SKU is not on this case for this date", "ROW_NOT_FOUND", { sku_id: skuId });
-  if (!stepFields(day.status, day.stock_out_mode ?? "dynamic").includes("stock_in")) {
-    throw new HttpError(409, `stock_in cannot be entered while the day is ${day.status}`, "FIELD_NOT_IN_STEP", { sku_id: skuId, field: "stock_in", status: day.status });
+  const field: LedgerChangeField = day.status === "opening" ? "before_start_stock_in" : "stock_in";
+  if (!stepFields(day.status, day.stock_out_mode ?? "dynamic").includes(field)) {
+    throw new HttpError(409, `stock_in cannot be entered while the day is ${day.status}`, "FIELD_NOT_IN_STEP", { sku_id: skuId, field, status: day.status });
   }
-  return { store, user, body, date, desk, row };
+  return { store, user, body, date, desk, row, field };
 }
 
 r.post("/stock/desk/:deskId/stock-in", async (c) => {
-  const { store, user, body, date, desk, row } = await stockInRow(c);
+  const { store, user, body, date, desk, row, field } = await stockInRow(c);
   const qty = parseQty(body.qty);
   if (qty === null || qty <= 0) throw new HttpError(400, "Stock In must be a whole number above 0", "BAD_QTY");
-  const next = row.stock_in + qty;
-  const result = await store.applyLedgerChanges({ ledger_date: date, desk_id: desk.desk_id, sku_id: row.sku_id }, [{ field: "stock_in", from: row.stock_in, to: next }]);
+  const current = row[field] ?? 0;
+  const next = current + qty;
+  const result = await store.applyLedgerChanges({ ledger_date: date, desk_id: desk.desk_id, sku_id: row.sku_id }, [{ field, from: current, to: next }]);
   if (!result.ok) throw new HttpError(409, "This item was changed on another device", "ROW_CHANGED", { row: result.row });
-  await audit(store, user, "stock_in.add", `${desk.desk_id}/${date}/${row.sku_id}`, { added: qty, from: row.stock_in, to: next }, { branchId: desk.branch_id, deskId: desk.desk_id });
+  await audit(store, user, "stock_in.add", `${desk.desk_id}/${date}/${row.sku_id}`, { field, added: qty, from: current, to: next }, { branchId: desk.branch_id, deskId: desk.desk_id });
   return c.json({ ok: true, row: result.row });
 });
 
 r.patch("/stock/desk/:deskId/stock-in", async (c) => {
-  const { store, user, body, date, desk, row } = await stockInRow(c);
+  const { store, user, body, date, desk, row, field } = await stockInRow(c);
   const total = parseQty(body.total);
   const reason = String(body.reason ?? "").trim();
   if (total === null) throw new HttpError(400, "Stock In total must be a whole number, 0 or more", "BAD_QTY");
   if (reason.length < 3) throw new HttpError(400, "A correction reason is required", "REASON_REQUIRED");
-  const result = await store.applyLedgerChanges({ ledger_date: date, desk_id: desk.desk_id, sku_id: row.sku_id }, [{ field: "stock_in", from: row.stock_in, to: total }]);
+  const current = row[field] ?? 0;
+  const result = await store.applyLedgerChanges({ ledger_date: date, desk_id: desk.desk_id, sku_id: row.sku_id }, [{ field, from: current, to: total }]);
   if (!result.ok) throw new HttpError(409, "This item was changed on another device", "ROW_CHANGED", { row: result.row });
-  await audit(store, user, "stock_in.correct", `${desk.desk_id}/${date}/${row.sku_id}`, { reason, from: row.stock_in, to: total }, { branchId: desk.branch_id, deskId: desk.desk_id });
+  await audit(store, user, "stock_in.correct", `${desk.desk_id}/${date}/${row.sku_id}`, { field, reason, from: current, to: total }, { branchId: desk.branch_id, deskId: desk.desk_id });
   return c.json({ ok: true, row: result.row });
+});
+
+// A controlled correction for today's carried opening. It is deliberately a
+// separate action from normal entry, so the audit log explains who changed the
+// starting balance and why.
+r.patch("/stock/desk/:deskId/opening-balance", async (c) => {
+  const store = storeFor(c);
+  const user = c.get("user");
+  const body = await readBody(c);
+  const today = businessDate(c.env);
+  const date = requireDate(body.date, today);
+  if (date !== today) throw new HttpError(409, "Opening Balance can only be edited today", "OPENING_LOCKED");
+  const desk = await requireDesk(store, user, c.req.param("deskId"));
+  const day = await requireOpenDay(store, user, desk.desk_id, date, today);
+  const reason = String(body.reason ?? "").trim();
+  if (reason.length < 3) throw new HttpError(400, "A reason is required", "REASON_REQUIRED");
+  const items = Array.isArray(body.items) ? body.items : [];
+  if (!items.length) throw new HttpError(400, "Send at least one Opening Balance change", "USE_CHANGES");
+  const rows = new Map((await store.ledger({ date, deskId: desk.desk_id })).filter((row) => !row.excluded).map((row) => [row.sku_id, row]));
+  const changed: any[] = [];
+  for (const item of items) {
+    const skuId = String(item?.sku_id ?? "");
+    const total = parseQty(item?.opening_qty);
+    const row = rows.get(skuId);
+    if (!row || total === null) throw new HttpError(400, "Invalid Opening Balance change", "BAD_QTY", { sku_id: skuId });
+    // Ignore unchanged rows. The client normally sends only changes, but this
+    // keeps the audit useful and makes retrying a submitted form harmless.
+    const from = row.opening_qty;
+    if (total === from) continue;
+    const result = await store.applyLedgerChanges({ ledger_date: date, desk_id: desk.desk_id, sku_id: skuId }, [{ field: "opening_qty", from, to: total }]);
+    if (!result.ok) throw new HttpError(409, "This item was changed on another device", "ROW_CHANGED", { row: result.row });
+    changed.push({ sku_id: skuId, from, to: total });
+  }
+  if (!changed.length) throw new HttpError(400, "No Opening Balance values changed", "NO_CHANGES");
+  await audit(store, user, "opening_balance.edit", `${desk.desk_id}/${date}`, { reason, status: day.status, changes: changed }, { branchId: desk.branch_id, deskId: desk.desk_id });
+  return c.json({ ok: true, changes: changed });
 });
 
 // ---------------------------------------------------------------------------

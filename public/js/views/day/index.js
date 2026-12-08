@@ -48,6 +48,7 @@ const STOCK_CUTOFF_MINUTE = 30;
 // Fields copied from a server row onto the on-screen row.
 const SYNC_FIELDS = [
   "opening_qty",
+  "before_start_stock_in",
   "stock_in",
   "transfer_in",
   "retail_sale",
@@ -136,12 +137,11 @@ export async function mountDay(deskCard, date, hooks = {}, opts = {}) {
     status: detail.status,
     // View mode: the same screen, read-only, without the action footer.
     view,
-    // Draft mode: read-only too, but its footer offers Confirm and the day does
-    // not exist until that is pressed.
+    // A draft is staged locally until staff explicitly save or confirm it.
     draft,
     // A case not checked in on this date shows its last recorded day instead.
     shownDate: view && detail.date && detail.date !== date ? detail.date : null,
-    readOnly: view || draft || !isEntryStep(detail.status),
+    readOnly: view || !isEntryStep(detail.status),
     // The mode the day was opened in (the company setting at that moment).
     mode: detail.stock_out_mode === "single" ? "single" : "dynamic",
     tab: resumeTab ?? "stock",
@@ -149,6 +149,7 @@ export async function mountDay(deskCard, date, hooks = {}, opts = {}) {
     saveState: "",
     closing: false,
     busy: false,
+    openingDirty: false,
     queue: null,
     ctx: null,
   };
@@ -217,7 +218,7 @@ export async function mountDay(deskCard, date, hooks = {}, opts = {}) {
 // columns, painted before the day loads. Back works straight away.
 export function showDayShell(deskCard, date, hooks = {}) {
   $("#topbar-slot").innerHTML = topbarHtml(deskCard, date, `<span class="skeleton inline-block h-5 w-24 rounded-full"></span>`);
-  $("#day-back").addEventListener("click", () => (hooks.onBack ? hooks.onBack() : unmountDay()));
+  $("#day-back").addEventListener("click", () => requestBack());
   $("#day-totals").innerHTML = `<span class="skeleton inline-block h-4 w-40"></span>`;
   const root = $("#view-root");
   root.scrollTo({ top: 0 });
@@ -309,7 +310,7 @@ function renderTopbar() {
     : { done: t("stock.statusDone"), opening: t("stock.statusOpening"), check_in: t("day.statusOpen") }[pill];
   const actor = !S.shownDate && detail.lastActorName ? `<span class="min-w-0 truncate">👤 ${escapeHtml(detail.lastActorName)}</span>` : "";
   $("#topbar-slot").innerHTML = topbarHtml(deskCard, date, `<span class="status-pill shrink-0 px-2 py-0.5 ${statusPillClasses(pill)}">${label}</span>${actor}`, { menu: true });
-  $("#day-back").addEventListener("click", () => (S?.hooks.onBack ? S.hooks.onBack() : unmountDay()));
+  $("#day-back").addEventListener("click", () => requestBack());
   $("#day-menu")?.addEventListener("click", openMenu);
   refreshTotals();
 }
@@ -608,6 +609,46 @@ function cancelDraft() {
   else unmountDay();
 }
 
+function openingChanges(screen) {
+  const fields = ["opening_qty", "before_start_stock_in"];
+  return screen.rows.flatMap((row) => fields
+    .filter((field) => (row[field] ?? 0) !== (screen.stored.get(row.sku_id)?.[field] ?? 0))
+    .map((field) => ({ sku_id: row.sku_id, field, from: screen.stored.get(row.sku_id)?.[field] ?? 0, to: row[field] ?? 0 })));
+}
+
+async function persistOpening(screen, { create = false } = {}) {
+  if (create && screen.draft) await api.checkIn(screen.deskCard.desk_id, screen.date);
+  const changes = openingChanges(screen);
+  if (changes.length) await api.saveChanges(screen.deskCard.desk_id, { date: screen.date, changes });
+  screen.openingDirty = false;
+  return changes.length;
+}
+
+function leaveDay(screen = S) {
+  if (screen?.hooks.onBack) return screen.hooks.onBack();
+  return unmountDay();
+}
+
+function requestBack() {
+  const screen = S;
+  if (!screen || screen.status !== "opening" || !screen.openingDirty) return leaveDay(screen);
+  openActionSheet(t("day.unsavedOpening"), [
+    { label: t("day.saveDraft"), value: "save" },
+    { label: t("day.discardChanges"), value: "discard" },
+    { label: t("day.continueEditing"), value: "continue" },
+  ], async (opt) => {
+    if (opt.value === "continue") return;
+    if (opt.value === "save") {
+      try { await persistOpening(screen, { create: screen.draft }); }
+      catch (err) { return toast(err.message || t("day.saveFailed"), "error"); }
+    } else {
+      screen.rows = [...screen.stored.values()].map((row) => ({ ...row }));
+      screen.openingDirty = false;
+    }
+    leaveDay(screen);
+  });
+}
+
 // ✓ on a draft: this is the moment the day comes into existence (draft.js does
 // the two server calls). Until now nothing was written, so Back costs nothing.
 async function confirmCheckInDraft() {
@@ -616,7 +657,7 @@ async function confirmCheckInDraft() {
   screen.busy = true;
   renderFooter();
   try {
-    const res = await confirmDraft(screen.deskCard.desk_id, screen.date);
+    const res = await confirmDraft(screen.deskCard.desk_id, screen.date, openingChanges(screen));
     if (!res.ok) {
       toast(draftErrorText(res.error), "error");
       // An earlier day is still open: follow it, the way ① does.
@@ -647,6 +688,10 @@ function saveField(sku, field, to) {
   }
   row[field] = to;
   S.ctx.rowChanged(sku);
+  if (S.status === "opening") {
+    S.openingDirty = true;
+    return;
+  }
   S.queue.set(sku, field, to, { kind: "typed" });
 }
 
@@ -687,19 +732,38 @@ function openMenu() {
   // the way out of a ① tapped by mistake (before 2026-12-01 that was final).
   const discard = S?.status === "opening" && !S.draft ? [{ label: t("day.discard"), value: "discard" }] : [];
   // A Done day is read-only: only Case info is offered there.
-  const stockIn = S && !S.readOnly && S.status !== "done" ? [{ label: t("day.addStockIn"), value: "stock-in" }, { label: t("day.correctStockIn"), value: "correct-stock-in" }] : [];
+  const editOpening = S && !S.readOnly && S.status !== "done" ? [{ label: t("day.editOpeningBalance"), value: "edit-opening" }] : [];
   const options = S?.readOnly
     ? [info, ...discard]
-    : [info, ...discard, { label: t("stock.addSku"), value: "add" }, ...stockIn, { label: t("day.removeItem"), value: "remove" }, { label: t("day.safeDrop"), value: "safe" }];
+    : [info, ...discard, ...editOpening, { label: t("stock.addSku"), value: "add" }, { label: t("day.removeItem"), value: "remove" }, { label: t("day.safeDrop"), value: "safe" }];
   openActionSheet(t("day.menu"), options, async (opt) => {
     if (!S) return;
     if (opt.value === "info") return openCaseInfoSheet(S.ctx);
     if (opt.value === "safe") return openSafeDropSheet(S.ctx);
     if (opt.value === "remove") return openRemoveItemSheet(S.ctx);
     if (opt.value === "add") return addSkus();
-    if (opt.value === "stock-in") return openStockInSheet(false);
-    if (opt.value === "correct-stock-in") return openStockInSheet(true);
+    if (opt.value === "edit-opening") return openOpeningBalanceSheet();
     if (opt.value === "discard") return discardDay();
+  });
+}
+
+function openOpeningBalanceSheet() {
+  if (!S || S.readOnly) return;
+  const screen = S;
+  const rows = screen.rows.filter((row) => !row.excluded);
+  const inputs = rows.map((row) => `<label class="mb-2 flex items-center gap-2 text-sm font-bold"><span class="min-w-0 flex-1 truncate">${escapeHtml(skuName(row))}</span><input data-opening="${escapeHtml(row.sku_id)}" type="number" min="0" value="${row.opening_qty}" class="input-filled w-24 text-right"></label>`).join("");
+  openSheet(`<p class="mb-3 text-sm text-gray-600">${t("day.openingEditHint")}</p><div class="max-h-[55vh] overflow-y-auto">${inputs}</div><label class="mb-1 mt-3 block text-sm font-bold">${t("day.reason")}</label><textarea data-reason rows="2" class="input-filled"></textarea><button data-save class="btn-primary mt-4 w-full">${t("day.save")}</button>`, {
+    title: t("day.editOpeningBalance"),
+    onMount: (body) => body.querySelector("[data-save]").addEventListener("click", async () => {
+      const reason = body.querySelector("[data-reason]").value.trim();
+      const items = rows.map((row) => ({ sku_id: row.sku_id, opening_qty: clampQty(body.querySelector(`[data-opening="${CSS.escape(row.sku_id)}"]`).value || 0) }))
+        .filter((item) => item.opening_qty !== (screen.stored.get(item.sku_id)?.opening_qty ?? 0));
+      if (!items.length) return toast(t("day.noOpeningChanges"), "error");
+      try {
+        await api.editOpeningBalance(screen.deskCard.desk_id, { date: screen.date, reason, items });
+        closeSheet(); await screen.hooks.reload?.(); toast(t("day.saved"), "success");
+      } catch (err) { toast(err.message || t("err.SERVER_ERROR"), "error"); }
+    }),
   });
 }
 
@@ -831,8 +895,7 @@ async function confirmCheckIn() {
   screen.busy = true;
   renderFooter();
   try {
-    await screen.queue.flushAll();
-    if (screen.queue.hasUnsaved()) return toast(t("day.unsaved"), "error");
+    await persistOpening(screen);
     try {
       await api.transitionDesk(screen.deskCard.desk_id, { date: screen.date, toStatus: "check_in" });
     } catch (err) {

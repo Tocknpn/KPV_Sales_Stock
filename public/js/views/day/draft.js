@@ -12,7 +12,7 @@ import { t } from "../../i18n.js";
 // same pair "Confirm check-in" makes on a day that exists.
 //   -> {ok:true, alreadyCheckedIn} when another device confirmed it first
 //   -> {ok:false, error, openDate?} when the server refuses; nothing half-made
-export async function confirmDraft(deskId, date) {
+export async function confirmDraft(deskId, date, changes = []) {
   let res;
   try {
     // Someone else confirmed it first: alreadyCheckedIn — the caller shows the
@@ -23,6 +23,7 @@ export async function confirmDraft(deskId, date) {
   }
   if (res?.alreadyCheckedIn) return { ok: true, alreadyCheckedIn: true };
   try {
+    if (changes.length) await api.saveChanges(deskId, { date, changes });
     await api.transitionDesk(deskId, { date, toStatus: "check_in" });
   } catch (error) {
     // The day exists now (opening) but the confirm did not land: the caller

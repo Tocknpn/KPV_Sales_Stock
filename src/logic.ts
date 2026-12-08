@@ -32,13 +32,13 @@ export const MAX_QTY = 99999;
 // ---------------------------------------------------------------------------
 type ClosingInput = Pick<
   LedgerRow,
-  "opening_qty" | "stock_in" | "transfer_in" | "retail_sale" | "wholesale" | "transfer_out" | "destock" | "move"
+  "opening_qty" | "before_start_stock_in" | "stock_in" | "transfer_in" | "retail_sale" | "wholesale" | "transfer_out" | "destock" | "move"
 > & { stock_out_single?: number; move_qty?: number; withdraw?: number };
 
 // Same formula as the generated closing_qty column (migration 17, which added withdraw).
 export function computeClosing(row: ClosingInput) {
   return (
-    row.opening_qty + row.stock_in + row.transfer_in - row.transfer_out - row.move -
+    row.opening_qty + (row.before_start_stock_in ?? 0) + row.stock_in + row.transfer_in - row.transfer_out - row.move -
     stockOutOf(row) + (row.move_qty ?? 0)
   );
 }
@@ -142,7 +142,7 @@ export interface DayFailure {
 
 // Fields staff may change in each step of the day (single mode swaps the four outs for one total).
 export function stepFields(status: DeskStatus, mode: StockOutMode): readonly LedgerChangeField[] {
-  if (status === "opening") return ["stock_in", "opening_qty"];
+  if (status === "opening") return ["before_start_stock_in", "opening_qty"];
   if (status === "check_in" || status === "final_stock") {
     return mode === "single" ? ["stock_in", "stock_out_single"] : ["stock_in", "retail_sale", "wholesale", "destock", "withdraw"];
   }

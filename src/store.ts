@@ -60,6 +60,7 @@ export class StoreError extends Error {
 }
 
 export type LedgerChangeField =
+  | "before_start_stock_in"
   | "stock_in"
   | "retail_sale"
   | "wholesale"
@@ -68,6 +69,7 @@ export type LedgerChangeField =
   | "stock_out_single"
   | "opening_qty";
 export const LEDGER_CHANGE_FIELDS: readonly LedgerChangeField[] = [
+  "before_start_stock_in",
   "stock_in",
   "retail_sale",
   "wholesale",
@@ -851,7 +853,9 @@ export class DemoStore implements Store {
     this.assertUnlocked(key.desk_id, key.ledger_date);
     for (const c of changes) {
       if (c.from === undefined) continue;
-      const stored = row[c.field] ?? null;
+      // Older demo fixtures predate before_start_stock_in; numeric ledger
+      // fields omitted there are their database default of zero.
+      const stored = row[c.field] ?? 0;
       if (stored !== c.from && stored !== c.to) return { ok: false, code: "ROW_CHANGED", row: { ...row } };
     }
     const patch = Object.fromEntries(changes.map((c) => [c.field, c.to])) as Partial<LedgerRow>;

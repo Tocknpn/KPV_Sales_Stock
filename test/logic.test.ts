@@ -113,8 +113,8 @@ describe("rules before a day can be Done", () => {
     expect(computeClosing(row({ opening_qty: 10, stock_in: 2, retail_sale: 1, wholesale: 1, destock: 1, withdraw: 3 }))).toBe(6));
   it("soldOf counts withdraw but not return", () =>
     expect(soldOf(row({ retail_sale: 1, wholesale: 2, withdraw: 3, destock: 4 }))).toBe(6));
-  it("stepFields: opening allows stock_in and opening only", () =>
-    expect(stepFields("opening", "dynamic")).toEqual(["stock_in", "opening_qty"]));
+  it("stepFields: opening allows pre-start Stock In and opening only", () =>
+    expect(stepFields("opening", "dynamic")).toEqual(["before_start_stock_in", "opening_qty"]));
   it("stepFields: check_in allows stock_in and the four outs", () =>
     expect(stepFields("check_in", "dynamic")).toEqual(["stock_in", "retail_sale", "wholesale", "destock", "withdraw"]));
   it("stepFields: single mode check_in", () =>

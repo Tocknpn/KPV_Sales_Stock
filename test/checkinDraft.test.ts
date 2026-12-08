@@ -113,7 +113,7 @@ describe("the dead loop of 2026-12-01 cannot happen any more", () => {
     const staff = await mistakenDay();
     // First finish yesterday, so today is the day in progress.
     expect((await call(staff, "POST", "/stock/desk/VTC-D01/close", { date: YESTERDAY })).status).toBe(200);
-    const typed = await call(staff, "POST", "/stock/desk/VTC-D01/entries", { date: TODAY, changes: [{ sku_id: "BR-021", field: "stock_in", to: 3 }] });
+    const typed = await call(staff, "POST", "/stock/desk/VTC-D01/entries", { date: TODAY, changes: [{ sku_id: "BR-021", field: "before_start_stock_in", to: 3 }] });
     expect({ status: typed.status, code: typed.json?.code }).toEqual({ status: 200, code: undefined });
     const res = await discard(staff, "VTC-D01", TODAY);
     expect(res.status).toBe(409);

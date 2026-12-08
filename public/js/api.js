@@ -128,6 +128,7 @@ export const api = {
   // Stock In is additive: qty is the newly received amount, never a replacement total.
   addStockIn: (deskId, payload) => post(`/stock/desk/${deskId}/stock-in`, payload),
   correctStockIn: (deskId, payload) => patch(`/stock/desk/${deskId}/stock-in`, payload),
+  editOpeningBalance: (deskId, payload) => patch(`/stock/desk/${deskId}/opening-balance`, payload),
   closeDay: (deskId, payload) => post(`/stock/desk/${deskId}/close`, payload),
   transitionDesk: (deskId, payload) => post(`/stock/desk/${deskId}/transition`, payload),
   reopenDesk: (deskId, payload) => post(`/stock/desk/${deskId}/reopen`, payload),
