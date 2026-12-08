@@ -70,6 +70,13 @@ describe("day grid", () => {
     expect(renderRow(row(), { status: "done", mode: "dynamic" })).not.toContain("data-field=");
   });
 
+  it("keeps pre-start Stock In visible under Opening after check-in", () => {
+    const html = renderRow(row({ before_start_stock_in: 5 }), { status: "check_in", mode: "dynamic" });
+    expect(closingOf(row({ before_start_stock_in: 5 }))).toBe(15);
+    expect(html).toContain(">+5</span>");
+    expect(html).toContain('data-field="stock_in"');
+  });
+
   it("legacy move shows on the closing cell", () => {
     const html = renderRow(row({ legacy_move: -3, move_qty: -3 }), { status: "done", mode: "dynamic" });
     expect(html).toContain("⇄ −3");

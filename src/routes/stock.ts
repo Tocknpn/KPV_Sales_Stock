@@ -492,7 +492,32 @@ export async function deskDetail(c: Ctx, store: Store, user: SessionUser, deskId
   ]);
   // The draft's opening is the previous day's closing (carryQty), not its own
   // opening: that is what the confirm writes into the new rows.
-  const rowSource = day ? owned : owned.filter((r) => !r.excluded).map((r) => ({ ...r, opening_qty: Math.max(0, carryQty(r)) }));
+  // A draft borrows only the previous day's *closing* as its opening. Never
+  // copy yesterday's daily movements into today's preview: otherwise an old
+  // Stock In looks like one entered today and inflates the preview closing.
+  const rowSource = day ? owned : owned.filter((r) => !r.excluded).map((r) => {
+    const opening = Math.max(0, carryQty(r));
+    return {
+      ...r,
+      opening_qty: opening,
+      before_start_stock_in: 0,
+      stock_in: 0,
+      transfer_in: 0,
+      transfer_out: 0,
+      retail_sale: 0,
+      wholesale: 0,
+      destock: 0,
+      withdraw: 0,
+      stock_out_single: 0,
+      move: 0,
+      move_qty: 0,
+      stock_out: 0,
+      counted_qty: null,
+      counted_note: null,
+      legacy_move: 0,
+      closing_qty: opening,
+    };
+  });
   // In the opening step a SKU the day did not carry (added today, or every row
   // on a case's first day) still takes a typed opening.
   const carried = day?.status === "opening" ? carriedAll : undefined;
@@ -797,16 +822,22 @@ r.patch("/stock/desk/:deskId/opening-balance", async (c) => {
   const changed: any[] = [];
   for (const item of items) {
     const skuId = String(item?.sku_id ?? "");
-    const total = parseQty(item?.opening_qty);
     const row = rows.get(skuId);
-    if (!row || total === null) throw new HttpError(400, "Invalid Opening Balance change", "BAD_QTY", { sku_id: skuId });
+    if (!row) throw new HttpError(400, "Invalid Opening Balance change", "BAD_QTY", { sku_id: skuId });
+    const changes: LedgerChange[] = [];
+    for (const field of ["opening_qty", "before_start_stock_in"] as const) {
+      if (item?.[field] === undefined) continue;
+      const to = parseQty(item[field]);
+      if (to === null) throw new HttpError(400, "Invalid Opening Balance change", "BAD_QTY", { sku_id: skuId, field });
+      const from = row[field] ?? 0;
+      if (to !== from) changes.push({ field, from, to });
+    }
     // Ignore unchanged rows. The client normally sends only changes, but this
     // keeps the audit useful and makes retrying a submitted form harmless.
-    const from = row.opening_qty;
-    if (total === from) continue;
-    const result = await store.applyLedgerChanges({ ledger_date: date, desk_id: desk.desk_id, sku_id: skuId }, [{ field: "opening_qty", from, to: total }]);
+    if (!changes.length) continue;
+    const result = await store.applyLedgerChanges({ ledger_date: date, desk_id: desk.desk_id, sku_id: skuId }, changes);
     if (!result.ok) throw new HttpError(409, "This item was changed on another device", "ROW_CHANGED", { row: result.row });
-    changed.push({ sku_id: skuId, from, to: total });
+    changed.push(...changes.map((change) => ({ sku_id: skuId, ...change })));
   }
   if (!changed.length) throw new HttpError(400, "No Opening Balance values changed", "NO_CHANGES");
   await audit(store, user, "opening_balance.edit", `${desk.desk_id}/${date}`, { reason, status: day.status, changes: changed }, { branchId: desk.branch_id, deskId: desk.desk_id });

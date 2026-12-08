@@ -296,6 +296,10 @@ export function buildDeskDetail(
       std_gram_weight: sku?.std_gram_weight ?? null,
       icon: sku?.icon ?? "ring",
       opening_qty: r.opening_qty,
+      // Keep pre-start Stock In in the read model. The client needs it both to
+      // show the green +N under Opening and to calculate the same closing the
+      // database calculated.
+      before_start_stock_in: r.before_start_stock_in ?? 0,
       stock_in: r.stock_in,
       transfer_in: r.transfer_in,
       retail_sale: r.retail_sale,

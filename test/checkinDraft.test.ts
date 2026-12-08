@@ -48,6 +48,14 @@ describe("① a draft writes nothing", () => {
     expect(res.json.detail.status).toBe("opening");
     const carried = yesterday.rows.filter((r: any) => !r.excluded).map((r: any) => r.sku_id).sort();
     expect(res.json.detail.rows.map((r: any) => r.sku_id).sort()).toEqual(carried);
+    // A preview carries only yesterday's closing as today's opening. Yesterday's
+    // movements must not appear as if staff typed them today.
+    for (const row of res.json.detail.rows) {
+      expect(row.before_start_stock_in ?? 0).toBe(0);
+      expect(row.stock_in).toBe(0);
+      expect(row.retail_sale + row.wholesale + row.destock + (row.withdraw ?? 0)).toBe(0);
+      expect(row.closing_qty).toBe(row.opening_qty);
+    }
     // Nothing was written: the date is still not started.
     expect(await statusOn(staff, DESK, TODAY)).toBe("not_started");
   });

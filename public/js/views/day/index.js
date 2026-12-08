@@ -616,6 +616,22 @@ function openingChanges(screen) {
     .map((field) => ({ sku_id: row.sku_id, field, from: screen.stored.get(row.sku_id)?.[field] ?? 0, to: row[field] ?? 0 })));
 }
 
+// The action footer lives outside #day-screen. On touch browsers, tapping its
+// Confirm button can run before the focused numeric input has dispatched its
+// native `change` event. Read the visible cells again so the last pre-start
+// Stock In can never disappear between the screen and the saved day.
+function commitOpeningInputs(screen = S) {
+  if (!screen || screen.status !== "opening") return;
+  document.querySelectorAll("#day-list [data-field]").forEach((input) => {
+    const sku = input.closest("[data-sku]")?.dataset.sku;
+    const field = input.dataset.field;
+    if (!sku || !field) return;
+    const value = clampQty(input.value.trim() || 0);
+    const row = screen.rows.find((item) => item.sku_id === sku);
+    if (row && value !== (row[field] ?? 0)) saveField(sku, field, value);
+  });
+}
+
 async function persistOpening(screen, { create = false } = {}) {
   if (create && screen.draft) await api.checkIn(screen.deskCard.desk_id, screen.date);
   const changes = openingChanges(screen);
@@ -654,6 +670,7 @@ function requestBack() {
 async function confirmCheckInDraft() {
   if (!S || !S.draft || S.busy) return;
   const screen = S;
+  commitOpeningInputs(screen);
   screen.busy = true;
   renderFooter();
   try {
@@ -751,13 +768,17 @@ function openOpeningBalanceSheet() {
   if (!S || S.readOnly) return;
   const screen = S;
   const rows = screen.rows.filter((row) => !row.excluded);
-  const inputs = rows.map((row) => `<label class="mb-2 flex items-center gap-2 text-sm font-bold"><span class="min-w-0 flex-1 truncate">${escapeHtml(skuName(row))}</span><input data-opening="${escapeHtml(row.sku_id)}" type="number" min="0" value="${row.opening_qty}" class="input-filled w-24 text-right"></label>`).join("");
+  const inputs = rows.map((row) => `<div class="mb-3 rounded-xl border border-gray-200 p-2"><p class="mb-2 truncate text-sm font-extrabold">${escapeHtml(skuName(row))}</p><label class="mb-2 flex items-center gap-2 text-xs font-bold"><span class="flex-1">${t("grid.open")}</span><input data-opening="${escapeHtml(row.sku_id)}" type="number" min="0" value="${row.opening_qty}" class="input-filled w-24 text-right"></label><label class="flex items-center gap-2 text-xs font-bold text-success"><span class="flex-1">${t("day.beforeStartStockIn")}</span><input data-before-start="${escapeHtml(row.sku_id)}" type="number" min="0" value="${row.before_start_stock_in ?? 0}" class="input-filled w-24 text-right"></label></div>`).join("");
   openSheet(`<p class="mb-3 text-sm text-gray-600">${t("day.openingEditHint")}</p><div class="max-h-[55vh] overflow-y-auto">${inputs}</div><label class="mb-1 mt-3 block text-sm font-bold">${t("day.reason")}</label><textarea data-reason rows="2" class="input-filled"></textarea><button data-save class="btn-primary mt-4 w-full">${t("day.save")}</button>`, {
     title: t("day.editOpeningBalance"),
     onMount: (body) => body.querySelector("[data-save]").addEventListener("click", async () => {
       const reason = body.querySelector("[data-reason]").value.trim();
-      const items = rows.map((row) => ({ sku_id: row.sku_id, opening_qty: clampQty(body.querySelector(`[data-opening="${CSS.escape(row.sku_id)}"]`).value || 0) }))
-        .filter((item) => item.opening_qty !== (screen.stored.get(item.sku_id)?.opening_qty ?? 0));
+      const items = rows.map((row) => ({
+        sku_id: row.sku_id,
+        opening_qty: clampQty(body.querySelector(`[data-opening="${CSS.escape(row.sku_id)}"]`).value || 0),
+        before_start_stock_in: clampQty(body.querySelector(`[data-before-start="${CSS.escape(row.sku_id)}"]`).value || 0),
+      })).filter((item) => item.opening_qty !== (screen.stored.get(item.sku_id)?.opening_qty ?? 0)
+        || item.before_start_stock_in !== (screen.stored.get(item.sku_id)?.before_start_stock_in ?? 0));
       if (!items.length) return toast(t("day.noOpeningChanges"), "error");
       try {
         await api.editOpeningBalance(screen.deskCard.desk_id, { date: screen.date, reason, items });
@@ -892,6 +913,7 @@ function showAdded(ids) {
 async function confirmCheckIn() {
   if (!S || S.busy || S.status !== "opening") return;
   const screen = S;
+  commitOpeningInputs(screen);
   screen.busy = true;
   renderFooter();
   try {

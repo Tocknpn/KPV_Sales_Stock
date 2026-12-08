@@ -126,7 +126,7 @@ describe("check-in opening step", () => {
       items: [{ sku_id: "NK-011", opening_qty: 11 }],
     });
     expect(res.status).toBe(200);
-    expect(res.json.changes).toEqual([{ sku_id: "NK-011", from: before, to: 11 }]);
+    expect(res.json.changes).toEqual([{ sku_id: "NK-011", field: "opening_qty", from: before, to: 11 }]);
     expect(rowOf(await detailOf(staff), "NK-011").opening_qty).toBe(11);
     const audit = (getStore({ DEMO_DATE: TODAY } as any) as any).db.audit;
     expect(audit.some((entry: any) => entry.action === "opening_balance.edit" && entry.detail.reason === "Counted the cabinet again")).toBe(true);
@@ -140,6 +140,21 @@ describe("check-in opening step", () => {
     });
     expect(res.status).toBe(400);
     expect(res.json.code).toBe("REASON_REQUIRED");
+  });
+
+  it("can correct pre-start Stock In with the same audited start-of-day action", async () => {
+    const staff = await asStaff("B-MM");
+    await checkin(staff);
+    await confirm(staff);
+    const res = await call(staff, "PATCH", `/stock/desk/${DESK}/opening-balance`, {
+      date: TODAY, reason: "Morning delivery was missed",
+      items: [{ sku_id: "NK-011", before_start_stock_in: 5 }],
+    });
+    expect(res.status).toBe(200);
+    expect(res.json.changes).toEqual([{ sku_id: "NK-011", field: "before_start_stock_in", from: 0, to: 5 }]);
+    const row = rowOf(await detailOf(staff), "NK-011");
+    expect(row.before_start_stock_in).toBe(5);
+    expect(row.closing_qty).toBe(row.opening_qty + row.stock_in + 5);
   });
 
   it("two devices: adding a SKU with stock_in that the other device already added is refused, nothing written", async () => {
