@@ -53,6 +53,7 @@ scripts/gen-sql.ts                 generates base.sql; prints first-admin SQL
 test/                              vitest: rule tests, API tests, test/sql (PGlite)
 public/                            the SPA
 docs/GO-LIVE.md                    setup, deploy, switch to production
+docs/2026-12-08-handoff.md          current stock-workflow release handoff
 ```
 
 ## Commands
@@ -84,8 +85,10 @@ On an existing project always re-run the whole sequence 01 to 15 and then
 redefines a function that migration 01 also defines, so a lone re-run of 01
 would put the older body back). Re-run `users_roles.sql` after any future
 migration so new tables are locked down too. `supabase/purge_seed_data.sql` deletes only rows tagged `is_seed`.
-`schema.sql` is the v1 baseline and is never edited; changes go in new
-migration files. Step by step: [docs/GO-LIVE.md](docs/GO-LIVE.md).
+`schema.sql` is the clean-schema blueprint used by local/test databases. New
+production changes always go in a numbered migration, then the blueprint is
+kept in sync. Step by step: [docs/GO-LIVE.md](docs/GO-LIVE.md). Current release
+handoff: [docs/2026-12-08-handoff.md](docs/2026-12-08-handoff.md).
 
 ## Environment
 

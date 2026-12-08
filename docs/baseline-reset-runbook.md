@@ -23,3 +23,11 @@ API button and must not be run during a normal Worker deployment.
 The function refuses a second reset for the same date, a future date, and
 unresolved transfers. It does not touch logins/passwords,
 SKU/minimum data, branches, rules, gold prices, cases, or assignments.
+
+## Follow-up workflow change (8 December 2026)
+
+Do not run the baseline reset again for the revised Opening Balance workflow.
+After migrations 25–30, run migration 31 once before deploying its Worker
+code. It adds separate pre-start Stock In while preserving each day's closing.
+The complete release order and staff acceptance checks are in
+[2026-12-08-handoff.md](2026-12-08-handoff.md).

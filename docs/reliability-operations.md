@@ -24,6 +24,8 @@ never automatically replayed.
 ## Deployment checklist
 
 1. Run new migrations in a Supabase test project and run `npm test` locally.
+   For the 8 December stock workflow release, production must run migration 31
+   before the Worker is deployed; see [2026-12-08-handoff.md](2026-12-08-handoff.md).
 2. Deploy the Worker, then call `/api/ready` and retain the request ID.
 3. Open stock cards and one case detail in two branches.
 4. Perform one safe, non-production test write in the test project and confirm

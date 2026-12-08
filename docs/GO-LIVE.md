@@ -16,7 +16,7 @@ skip to section 2.)
 
 1. In **SQL Editor**, run these files in this order:
    1. `supabase/schema.sql`
-   2. `supabase/migrations/20261112_01_foundation.sql` to `20261118_17_sop_steps.sql`, in name order
+   2. Every applicable `supabase/migrations/*.sql` file in name order (currently through `20261208_31_before_start_stock_in.sql`)
    3. `supabase/users_roles.sql`
    4. `supabase/base.sql`
    5. `supabase/real_skus.sql` (the real product list; real rows, kept by the purge;
@@ -450,4 +450,19 @@ What changes for staff:
 - The dashboard warning "moves do not add up" is removed (it was for Move in/out).
 - Check: open a case, the day starts at Opening; do a Withdraw of 1, close; the
   History row shows Opening + In - Out = Closing.
+
+## Current release: separate pre-start Stock In (migration 31, 2026-12-08)
+
+This release changes the daily check-in workflow so stock received before work
+is separate from stock received later in the day. **Run the SQL before the
+Worker deployment:**
+
+1. In the production Supabase SQL Editor, run
+   `supabase/migrations/20261208_31_before_start_stock_in.sql`.
+2. Deploy the new Worker build.
+3. Reload the app and complete the acceptance checks in
+   [2026-12-08-handoff.md](2026-12-08-handoff.md).
+
+Do not run `schema.sql` on an existing production project; it is the matching
+blueprint for a new/local database, not a second migration.
 
