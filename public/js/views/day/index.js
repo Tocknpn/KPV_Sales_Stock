@@ -300,13 +300,16 @@ function topbarHtml(deskCard, date, statusHtml, { menu = false } = {}) {
 
 function renderTopbar() {
   const { deskCard, date, detail } = S;
-  // A case not checked in on this date (view mode) reads "Not checked in",
-  // whatever the last recorded day it shows was.
-  const pill = S.shownDate ? "opening" : S.status === "done" ? "done" : S.status === "opening" ? "opening" : "check_in";
+  // An untouched current date is a read-only preview: it is not Open and has
+  // no saved day yet, even though it shows the carried opening balance.
+  const todayPreview = S.view && S.status === "not_started" && S.date === state.meta.today;
+  const pill = S.shownDate || todayPreview ? "opening" : S.status === "done" ? "done" : S.status === "opening" ? "opening" : "check_in";
   const label = S.draft
     ? t("day.draftPill")
-    : { done: t("stock.statusDone"), opening: t("stock.statusOpening"), check_in: t("day.statusOpen") }[pill];
-  const actor = !S.shownDate && detail.lastActorName ? `<span class="min-w-0 truncate">👤 ${escapeHtml(detail.lastActorName)}</span>` : "";
+    : todayPreview
+      ? t("stock.statusOpening")
+      : { done: t("stock.statusDone"), opening: t("stock.statusOpening"), check_in: t("day.statusOpen") }[pill];
+  const actor = !S.shownDate && !todayPreview && detail.lastActorName ? `<span class="min-w-0 truncate">👤 ${escapeHtml(detail.lastActorName)}</span>` : "";
   $("#topbar-slot").innerHTML = topbarHtml(deskCard, date, `<span class="status-pill shrink-0 px-2 py-0.5 ${statusPillClasses(pill)}">${label}</span>${actor}`, { menu: true });
   $("#day-back").addEventListener("click", () => requestBack());
   $("#day-menu")?.addEventListener("click", openMenu);
@@ -395,6 +398,8 @@ function renderNotices() {
     // Nothing is saved yet: the numbers below are the previous day's closing and
     // become this day's opening only when ✓ is pressed.
     parts.push(`<p class="mb-3 rounded-lg bg-warning-bg px-3 py-2.5 text-sm font-semibold text-warning">${t("day.draftBanner")}</p>`);
+  } else if (S.view && S.status === "not_started" && S.date === state.meta.today) {
+    parts.push(`<p class="mb-3 rounded-lg bg-gray-100 px-3 py-2.5 text-sm font-semibold text-gray-700">${t("day.todayPreview")}</p>`);
   } else if (S.view && (S.shownDate || S.status !== "done")) {
     const text = S.shownDate ? tf("day.viewLatest", { date: fmtDate(S.shownDate) }) : tf("day.viewOnly", { checkIn: t("step.checkIn"), close: t("step.close") });
     parts.push(`<p class="mb-3 rounded-lg bg-gray-100 px-3 py-2.5 text-sm font-semibold text-gray-700">${escapeHtml(text)}</p>`);

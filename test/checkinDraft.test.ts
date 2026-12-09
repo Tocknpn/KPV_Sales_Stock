@@ -9,6 +9,8 @@ import { DEMO_STAFF } from "../src/demoData";
 import { reopenPlan } from "../src/routes/stock";
 import { getStore } from "../src/store";
 import { TODAY, YESTERDAY, asStaff, call, freshApp } from "./helpers";
+// @ts-expect-error plain browser ES module without types
+import { detailDate } from "../public/js/views/stock.js";
 
 beforeEach(freshApp);
 
@@ -36,6 +38,26 @@ const draftOf = (s: any, date = TODAY) => call(s, "POST", `/stock/desk/${DESK}/c
 const checkin = (s: any, date = TODAY) => call(s, "POST", `/stock/desk/${DESK}/checkin`, { date });
 
 describe("① a draft writes nothing", () => {
+  it("the untouched current day preview carries only yesterday's closing", async () => {
+    const staff = await asStaff("B-MM");
+    const yesterday = await detailOf(staff, YESTERDAY);
+    const preview = await detailOf(staff, TODAY);
+
+    expect(preview.status).toBe("not_started");
+    for (const row of preview.rows) {
+      const prior = yesterday.rows.find((item: any) => item.sku_id === row.sku_id);
+      expect(row.opening_qty).toBe(prior.closing_qty);
+      expect(row.stock_in + row.retail_sale + row.wholesale + row.destock + (row.withdraw ?? 0)).toBe(0);
+      expect(row.closing_qty).toBe(row.opening_qty);
+    }
+    expect(await statusOn(staff, DESK, TODAY)).toBe("not_started");
+  });
+
+  it("uses the current date for an untouched current-day view but latest for an old date", () => {
+    expect(detailDate({ status: "not_started" }, true, TODAY, TODAY)).toBe(TODAY);
+    expect(detailDate({ status: "not_started" }, true, YESTERDAY, TODAY)).toBe("latest");
+  });
+
   it("the draft is what the confirm would open, and no day is recorded", async () => {
     const staff = await asStaff("B-MM");
     const yesterday = await detailOf(staff, YESTERDAY);

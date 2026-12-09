@@ -217,8 +217,11 @@ async function loadDetail(deskId, date) {
   return api.deskDetail(deskId, date);
 }
 
-// View mode of a case not checked in on this date shows its last recorded day.
-const detailDate = (desk, view) => (view && desk.status === "not_started" ? "latest" : state.stock.date);
+// Today's untouched case is a preview of today: yesterday's closing is the
+// opening and every movement is zero. Older unstarted dates keep their
+// historical "latest recorded day" view instead.
+export const detailDate = (desk, view, date = state.stock.date, today = state.meta.today) =>
+  view && desk.status === "not_started" && date !== today ? "latest" : date;
 
 // Set by a finished check-in / close; consumed by the next card render.
 let pendingFlash = null;
