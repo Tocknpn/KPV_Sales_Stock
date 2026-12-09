@@ -22,7 +22,7 @@
 // stock.js owns the case cards and opens this with mountDay(deskCard, date, hooks).
 import { api } from "../../api.js";
 import { state } from "../../state.js";
-import { toast, openActionSheet, openSheet, closeSheet, successOverlay } from "../../ui.js";
+import { toast, openSheet, closeSheet, successOverlay } from "../../ui.js";
 import { fmtBaht, fmtInt, fmtDate, escapeHtml, statusPillClasses } from "../../util.js";
 import { t } from "../../i18n.js";
 import { closingOf, groupKeyOf, renderRow, patchRow, headerHtml, gridTemplate, gridMinWidth, columnsFor, skuName } from "./row.js";
@@ -38,6 +38,7 @@ import {
 import { renderHistory } from "./history.js";
 import { addPlan, addItems, STEP_CHANGED_CODES, nextDayNegativeText } from "./day-rules.js";
 import { confirmDraft, draftErrorText } from "./draft.js";
+import { changesForFields, restoreStoredRows } from "./changes.js";
 import { replaceQuery } from "../../router.js";
 
 // After Undo on the History tab the day reloads; this brings the tab back.
@@ -606,12 +607,9 @@ function cancelDraft() {
   else unmountDay();
 }
 
-function openingChanges(screen) {
-  const fields = ["opening_qty", "before_start_stock_in"];
-  return screen.rows.flatMap((row) => fields
-    .filter((field) => (row[field] ?? 0) !== (screen.stored.get(row.sku_id)?.[field] ?? 0))
-    .map((field) => ({ sku_id: row.sku_id, field, from: screen.stored.get(row.sku_id)?.[field] ?? 0, to: row[field] ?? 0 })));
-}
+const openingChanges = (screen) => changesForFields(screen.rows, screen.stored, ["opening_qty", "before_start_stock_in"]);
+const closeChanges = (screen) => changesForFields(screen.rows, screen.stored, columnsFor(screen.mode));
+const hasCloseDraft = (screen) => screen.status === "check_in" && closeChanges(screen).length > 0;
 
 // The action footer lives outside #day-screen. On touch browsers, tapping its
 // Confirm button can run before the focused numeric input has dispatched its
@@ -642,20 +640,60 @@ function leaveDay(screen = S) {
   return unmountDay();
 }
 
+function openPendingChangesModal(title, onPick) {
+  openSheet(
+    `<p class="mb-4 text-sm text-gray-600">${t("day.pendingChangesHint")}</p>
+     <div class="space-y-2.5">
+       <button type="button" data-draft-action="save" class="btn-primary w-full">${t("day.saveDraft")}</button>
+       <button type="button" data-draft-action="discard" class="btn-secondary w-full border-danger/30 text-danger">${t("day.discardChanges")}</button>
+       <button type="button" data-draft-action="continue" class="btn-secondary w-full">${t("day.continueEditing")}</button>
+     </div>`,
+    {
+      title,
+      onMount: (body) => body.querySelectorAll("[data-draft-action]").forEach((button) => {
+        button.addEventListener("click", () => {
+          closeSheet();
+          onPick(button.dataset.draftAction);
+        });
+      }),
+    }
+  );
+}
+
+async function persistCloseDraft(screen) {
+  const changes = closeChanges(screen);
+  if (!changes.length) return true;
+  try {
+    const res = await api.saveChanges(screen.deskCard.desk_id, { date: screen.date, changes });
+    for (const serverRow of res.rows ?? []) {
+      const stored = screen.stored.get(serverRow.sku_id);
+      const row = screen.rows.find((item) => item.sku_id === serverRow.sku_id);
+      if (stored) Object.assign(stored, serverRow);
+      if (row) Object.assign(row, serverRow);
+    }
+    screen.saveState = "saved";
+    return true;
+  } catch (err) {
+    toast(err.message || t("day.saveFailed"), "error");
+    return false;
+  }
+}
+
 function requestBack() {
   const screen = S;
-  if (!screen || screen.status !== "opening" || !screen.openingDirty) return leaveDay(screen);
-  openActionSheet(t("day.unsavedOpening"), [
-    { label: t("day.saveDraft"), value: "save" },
-    { label: t("day.discardChanges"), value: "discard" },
-    { label: t("day.continueEditing"), value: "continue" },
-  ], async (opt) => {
-    if (opt.value === "continue") return;
-    if (opt.value === "save") {
-      try { await persistOpening(screen, { create: screen.draft }); }
+  const opening = screen?.status === "opening" && screen.openingDirty;
+  const close = screen && hasCloseDraft(screen);
+  if (!screen || (!opening && !close)) return leaveDay(screen);
+  openPendingChangesModal(t(opening ? "day.unsavedOpening" : "day.unsavedClose"), async (action) => {
+    if (action === "continue") return;
+    if (action === "save") {
+      try {
+        const saved = opening ? await persistOpening(screen, { create: screen.draft }) : await persistCloseDraft(screen);
+        if (!saved && close) return;
+      }
       catch (err) { return toast(err.message || t("day.saveFailed"), "error"); }
     } else {
-      screen.rows = [...screen.stored.values()].map((row) => ({ ...row }));
+      screen.rows = restoreStoredRows(screen.rows, screen.stored);
       screen.openingDirty = false;
     }
     leaveDay(screen);
@@ -706,6 +744,9 @@ function saveField(sku, field, to) {
     S.openingDirty = true;
     return;
   }
+  // The normal Close Day grid is a local draft. Its values reach the server
+  // only through Save draft or the explicit Close Day action.
+  if (S.status === "check_in") return;
   S.queue.set(sku, field, to, { kind: "typed" });
 }
 
@@ -961,6 +1002,7 @@ async function closeDay() {
   screen.closing = true;
   renderFooter();
   try {
+    if (screen.status === "check_in" && !(await persistCloseDraft(screen))) return;
     await screen.queue.flushAll();
     if (screen.queue.hasUnsaved()) return toast(t("day.unsaved"), "error");
     const problems = findProblems(screen.rows);
