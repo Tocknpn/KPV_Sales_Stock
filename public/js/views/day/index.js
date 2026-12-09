@@ -87,9 +87,6 @@ export function findProblems(rows) {
 // The steps in which the grid takes input (the rest is read-only).
 const isEntryStep = (status) => status === "opening" || status === "check_in" || status === "final_stock";
 const canClose = (status) => status === "check_in" || status === "final_stock";
-// The draft view (① tapped, not confirmed yet): shown as the opening step but
-// read-only. Nothing exists on the server, so the only action is Confirm.
-const DRAFT = "draft";
 
 // ---------------------------------------------------------------------------
 // Screen state (one day screen at a time)
@@ -465,9 +462,9 @@ export function groupMeta(list) {
 }
 
 function rowView(r) {
-  // View mode: no cell takes input, whatever the day's step. A draft is an
-  // unknown step, so `editableFor` gives it no input cell either.
-  return { status: S.draft ? DRAFT : S.view ? "view" : S.status, mode: S.mode, problems: S.problems.get(r.sku_id) };
+  // A draft is still the Opening step for display and input. Its edits stay
+  // only in the browser until staff explicitly Confirm check-in or Save draft.
+  return { status: S.view ? "view" : S.status, mode: S.mode, problems: S.problems.get(r.sku_id) };
 }
 
 function rowHtml(r) {
