@@ -22,7 +22,7 @@
 // stock.js owns the case cards and opens this with mountDay(deskCard, date, hooks).
 import { api } from "../../api.js";
 import { state } from "../../state.js";
-import { toast, openSheet, closeSheet, successOverlay } from "../../ui.js";
+import { toast, openSheet, closeSheet, openActionSheet, successOverlay } from "../../ui.js";
 import { fmtBaht, fmtInt, fmtDate, escapeHtml, statusPillClasses } from "../../util.js";
 import { t } from "../../i18n.js";
 import { closingOf, groupKeyOf, renderRow, patchRow, headerHtml, gridTemplate, gridMinWidth, columnsFor, skuName } from "./row.js";

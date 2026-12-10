@@ -125,9 +125,10 @@ describe("the dead loop of 2026-12-01 cannot happen any more", () => {
 
   it("an empty opening day can be discarded, and the date is free again", async () => {
     const staff = await mistakenDay();
-    // It blocks the later date: the day already exists, so a check-in is a no-op.
+    // The unfinished earlier day wins over the stray later record: no later
+    // workflow may continue until the earlier day is finished.
     const blocked = await call(staff, "POST", "/stock/desk/VTC-D01/checkin", { date: TODAY });
-    expect({ status: blocked.status, already: blocked.json?.alreadyCheckedIn }).toEqual({ status: 200, already: true });
+    expect({ status: blocked.status, code: blocked.json?.code, openDate: blocked.json?.openDate }).toEqual({ status: 409, code: "EARLIER_DAY_OPEN", openDate: YESTERDAY });
     const res = await discard(staff, "VTC-D01", TODAY);
     expect({ status: res.status, body: res.json }).toEqual({ status: 200, body: { ok: true } });
     expect(await statusOn(staff, "VTC-D01", TODAY)).toBe("not_started");

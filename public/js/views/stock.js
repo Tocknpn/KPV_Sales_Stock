@@ -4,7 +4,7 @@ import { toast, toastAction, openSheet, closeSheet, openActionSheet } from "../u
 import { fmtBaht, fmtInt, fmtDate, escapeHtml, fmtClock, fmtLaosStamp, laosDateOf, flameIcon, SHOW_VALUE } from "../util.js";
 import { t, tf } from "../i18n.js";
 import { renderCalendar } from "../calendar.js";
-import { isAdmin } from "../session.js";
+import { isAdmin, isManager } from "../session.js";
 import { mountDay, unmountDay, showDayShell } from "./day/index.js";
 import { go, pathFor, backTo } from "../router.js";
 import { renderSkuPickerInto, openingRowsHtml, bindOpeningInputs } from "./sku-picker.js";
@@ -298,7 +298,7 @@ export function unmountStock() {
 
 // A desk cannot be worked while an earlier day is still not Done.
 function blockedDate(desk) {
-  return caseSteps(desk).goToDate;
+  return caseSteps(desk).goToDate || desk.missingEarlierDate || null;
 }
 
 const BADGE_LABEL = {
@@ -351,12 +351,15 @@ function renderCard(d) {
   const overdue = d.tier === "overdue";
   const streak = d.streak > 365 ? "365+" : d.streak;
   const blocked = blockedDate(d);
+  const missing = d.missingEarlierDate;
+  const canRepair = Boolean(missing && isManager(state.user));
   const steps = caseSteps(d);
+  const stepStates = missing ? { ...steps, checkIn: "locked", close: "locked" } : steps;
   return `
     <div class="card flex min-w-0 flex-col border-l-4 px-2.5 py-2.5 ${overdue ? "border-l-danger" : "border-l-transparent"}" data-card="${d.desk_id}" data-tier="${d.tier}">
       <div class="flex items-start gap-1.5">
         <div class="min-w-0 flex-1 truncate text-sm font-extrabold leading-7 text-gray-900">${escapeHtml(d.display_name)}</div>
-        ${statusIconHtml(steps.badge)}
+        ${statusIconHtml(stepStates.badge)}
       </div>
       <div class="truncate text-[15px] font-extrabold tabular-nums text-gray-900">${fmtGram(d.totalGram)} <span class="text-xs font-bold text-gray-600">g</span></div>
       <div class="flex min-w-0 items-center gap-1.5 overflow-hidden text-[11px] font-bold text-gray-700">
@@ -367,11 +370,13 @@ function renderCard(d) {
       ${SHOW_VALUE ? `<div class="truncate text-[11px] tabular-nums text-gray-500">≈ ${fmtInt(d.valueLak ?? 0)} LAK</div>` : ""}
       ${d.lastActorName ? `<div class="truncate text-[11px] text-gray-500">${escapeHtml(lastStamp(d))}</div>` : ""}
       ${overdue ? `<p class="mt-0.5 text-[11px] font-bold leading-snug text-danger">⚠ ${escapeHtml(tierText(d))}</p>` : ""}
-      ${blocked ? `<p class="mt-0.5 text-[11px] font-bold leading-snug text-warning">${tf("stock.finishFirst", { date: fmtDate(d.openEarlierDate) })}</p>` : ""}
+      ${d.openEarlierDate ? `<p class="mt-0.5 text-[11px] font-bold leading-snug text-warning">${tf("stock.finishFirst", { date: fmtDate(d.openEarlierDate) })}</p>` : ""}
+      ${missing ? `<p class="mt-0.5 text-[11px] font-bold leading-snug text-danger">${tf("stock.missingDay", { date: fmtDate(missing) })}</p>` : ""}
+      ${canRepair ? `<button data-repair-missing class="mt-1 text-left text-[11px] font-extrabold text-brand-700 underline">${t("stock.repairMissing")}</button>` : ""}
       ${d.status === "opening" && Number(d.totalPcs ?? 0) === 0 ? `<p class="mt-0.5 text-[11px] font-bold leading-snug text-warning">${t("stock.emptyDayHint")}</p>` : ""}
       <div class="mt-auto grid grid-cols-2 gap-1.5 pt-2">
-        ${stepButton("checkIn", steps.checkIn, blocked ? tf("stock.goToDate", { date: fmtDate(blocked) }) : t("step.checkIn"))}
-        ${stepButton("close", steps.close, t("step.close"))}
+        ${stepButton("checkIn", stepStates.checkIn, blocked ? tf("stock.goToDate", { date: fmtDate(blocked) }) : t("step.checkIn"))}
+        ${stepButton("close", stepStates.close, t("step.close"))}
       </div>
     </div>`;
 }
@@ -413,7 +418,7 @@ function renderGrid(desks) {
       prefetchDetail(desk.desk_id, state.stock.date);
     });
     card.addEventListener("click", (e) => {
-      if (e.target.closest("[data-step]")) return;
+      if (e.target.closest("[data-step], [data-repair-missing]")) return;
       const desk = deskOf();
       // The card body only looks: the same day screen, without the action footer.
       openDeskDetail(desk, { view: cardBodyAction(desk.status) === "view" });
@@ -427,6 +432,40 @@ function renderGrid(desks) {
       if (btn.dataset.step === "close") openDeskDetail(desk);
       else handleCardAction(desk);
     });
+  });
+  root.querySelectorAll("[data-repair-missing]").forEach((btn) => {
+    btn.addEventListener("click", () => openMissingRepairSheet(currentCards.find((d) => d.desk_id === btn.closest("[data-card]").dataset.card)));
+  });
+}
+
+function openMissingRepairSheet(desk) {
+  const missing = desk?.missingEarlierDate;
+  if (!desk || !missing) return;
+  openSheet(`
+    <p class="mb-3 rounded-lg bg-danger-bg px-3 py-2.5 text-sm font-semibold text-danger">${escapeHtml(tf("stock.missingRepairWarning", { missing: fmtDate(missing), later: fmtDate(state.stock.date) }))}</p>
+    <label for="repair-reason" class="mb-1.5 block text-sm font-bold text-gray-700">${t("stock.reopenReason")}</label>
+    <textarea id="repair-reason" rows="3" maxlength="300" class="input-filled text-base"></textarea>
+    <button type="button" data-confirm class="btn-primary mt-4 w-full">${t("stock.repairMissing")}</button>`, {
+    title: t("stock.repairMissing"),
+    onMount: (body) => {
+      body.querySelector("[data-confirm]").addEventListener("click", async (event) => {
+        const reason = body.querySelector("#repair-reason").value.trim();
+        if (reason.length < 3) return toast(t("stock.reopenReasonNeeded"), "error");
+        const button = event.currentTarget;
+        button.disabled = true;
+        try {
+          const result = await api.repairMissingDay(desk.desk_id, { date: state.stock.date, reason });
+          closeSheet();
+          setStockDate(result.missingDate);
+          toast(tf("stock.missingRepaired", { date: fmtDate(result.missingDate) }), "success");
+          await refreshCards();
+        } catch (err) {
+          button.disabled = false;
+          throw err;
+        }
+      });
+      setTimeout(() => body.querySelector("#repair-reason")?.focus(), 0);
+    },
   });
 }
 

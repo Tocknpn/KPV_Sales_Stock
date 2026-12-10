@@ -137,6 +137,12 @@ export async function requireOpenDay(store: Store, user: SessionUser, deskId: st
   assertDateWritable(user, date, today, day);
   if (!day) throw new HttpError(409, "This desk has not been checked in for that date", "NOT_CHECKED_IN");
   if (day.status === "done") throw new HttpError(423, "This day is Done and locked for this Desk", "DAY_LOCKED");
+  const [openEarlier] = await store.deskDays({ deskId, before: date, notStatus: "done", order: "asc", limit: 1 });
+  if (openEarlier) {
+    throw new HttpError(409, `Finish ${openEarlier.ledger_date} first — that day is not Done yet`, "EARLIER_DAY_OPEN", {
+      openDate: openEarlier.ledger_date,
+    });
+  }
   const earlier = await store.deskDays({ deskId, before: date, order: "asc" });
   const lastDone = [...earlier].reverse().find((d) => d.status === "done");
   if (lastDone) {
@@ -145,12 +151,6 @@ export async function requireOpenDay(store: Store, user: SessionUser, deskId: st
     for (let d = addDays(lastDone.ledger_date, 1); d < date; d = addDays(d, 1)) {
       if (!closed.has(d) && !done.has(d)) throw new HttpError(409, `Finish ${d} first — that date is missing`, "MISSING_PRIOR_DAY", { missingDate: d });
     }
-  }
-  const [openEarlier] = await store.deskDays({ deskId, before: date, notStatus: "done", order: "asc", limit: 1 });
-  if (openEarlier) {
-    throw new HttpError(409, `Finish ${openEarlier.ledger_date} first — that day is not Done yet`, "EARLIER_DAY_OPEN", {
-      openDate: openEarlier.ledger_date,
-    });
   }
   return day;
 }

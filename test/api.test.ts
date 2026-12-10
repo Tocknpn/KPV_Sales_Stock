@@ -335,8 +335,7 @@ describe("admin reopen", () => {
 
     // Today is already checked in when the mistake in yesterday is found.
     await call(staff, "POST", `/stock/desk/${desk}/checkin`, { date: TODAY });
-    const openingBefore = rowOf(await detailOf(staff, desk, TODAY), "BR-020").opening_qty;
-    const soldBefore = rowOf(await detailOf(staff, desk, YESTERDAY), "BR-020").retail_sale;
+    const yesterdayOpening = rowOf(await detailOf(staff, desk, YESTERDAY), "BR-020").opening_qty;
 
     expect((await call(admin, "POST", `/stock/desk/${desk}/reopen`, { date: YESTERDAY, reason: "wrong count" })).status).toBe(200);
     expect((await detailOf(admin, desk, YESTERDAY)).status).toBe("opening");
@@ -345,13 +344,14 @@ describe("admin reopen", () => {
     const card = (await call(admin, "GET", "/stock/desks")).json.desks.find((d: any) => d.desk_id === desk);
     expect(card).toMatchObject({ status: "opening", openEarlierDate: YESTERDAY });
     expect((await checkIn(admin, desk, YESTERDAY)).status).toBe(200);
-    // Two more sales were missed yesterday.
+    // A reopen is a reset: enter the corrected day's work from zero, rather
+    // than adding to the old (now historical) entry.
     await call(admin, "POST", `/stock/desk/${desk}/entries`, {
       date: YESTERDAY,
-      changes: [{ sku_id: "BR-020", field: "retail_sale", to: soldBefore + 2 }],
+      changes: [{ sku_id: "BR-020", field: "retail_sale", to: 2 }],
     });
     expect((await closeDay(admin, desk, YESTERDAY)).status).toBe(200);
-    expect(rowOf(await detailOf(staff, desk, TODAY), "BR-020").opening_qty).toBe(openingBefore - 2);
+    expect(rowOf(await detailOf(staff, desk, TODAY), "BR-020").opening_qty).toBe(yesterdayOpening - 2);
 
     const log = (await call(admin, "GET", "/audit")).json.entries;
     expect(log.find((e: any) => e.action === "desk_day.reopen")).toMatchObject({ target: `${desk}/${YESTERDAY}`, detail: { reason: "wrong count" } });
@@ -368,22 +368,21 @@ describe("admin reopen", () => {
     return closeDay(admin, desk, YESTERDAY);
   };
 
-  it("refuses re-closing a day whose lower closing would push the next day negative, and writes nothing", async () => {
+  it("resets later work, then re-closes a corrected day and carries its new closing forward", async () => {
     const admin = await asAdmin();
     const staff = await asStaff("B-MM");
     const desk = "MM-D02";
     await checkIn(staff, desk, TODAY);
     const open = rowOf(await detailOf(staff, desk, TODAY), "BR-020");
+    const yesterdayOpening = rowOf(await detailOf(staff, desk, YESTERDAY), "BR-020").opening_qty;
     expect(open.opening_qty).toBeGreaterThanOrEqual(3);
-    // Today sells everything it opened with.
+    // This work is intentionally cleared when yesterday is reopened.
     expect((await call(staff, "POST", `/stock/desk/${desk}/entries`, { date: TODAY, changes: [{ sku_id: "BR-020", field: "retail_sale", to: open.opening_qty }] })).status).toBe(200);
 
     const res = await reopenAndLower(admin, desk, "BR-020", 2);
-    expect(res.status).toBe(409);
-    expect(res.json.code).toBe("NEXT_DAY_NEGATIVE");
-    expect(res.json).toMatchObject({ sku_id: "BR-020", date: TODAY, available: 0 });
-    expect((await detailOf(admin, desk, YESTERDAY)).status).not.toBe("done");
-    expect(rowOf(await detailOf(staff, desk, TODAY), "BR-020").opening_qty).toBe(open.opening_qty);
+    expect(res.status).toBe(200);
+    expect((await detailOf(admin, desk, YESTERDAY)).status).toBe("done");
+    expect(rowOf(await detailOf(staff, desk, TODAY), "BR-020").opening_qty).toBe(yesterdayOpening - 2);
   });
 
   it("closes fine when the lower closing keeps the next day non-negative, and today's opening follows", async () => {
@@ -392,13 +391,16 @@ describe("admin reopen", () => {
     const desk = "MM-D02";
     await checkIn(staff, desk, TODAY);
     const open = rowOf(await detailOf(staff, desk, TODAY), "BR-020");
+    const yesterdayOpening = rowOf(await detailOf(staff, desk, YESTERDAY), "BR-020").opening_qty;
     await call(staff, "POST", `/stock/desk/${desk}/entries`, { date: TODAY, changes: [{ sku_id: "BR-020", field: "stock_in", to: 5 }] });
     await call(staff, "POST", `/stock/desk/${desk}/entries`, { date: TODAY, changes: [{ sku_id: "BR-020", field: "retail_sale", to: open.opening_qty }] });
 
     const res = await reopenAndLower(admin, desk, "BR-020", 2);
     expect(res.status).toBe(200);
     expect((await detailOf(admin, desk, YESTERDAY)).status).toBe("done");
-    expect(rowOf(await detailOf(staff, desk, TODAY), "BR-020").opening_qty).toBe(open.opening_qty - 2);
+    // Today's stock-in and sale were reset with the reopen; it starts from
+    // the corrected closing of yesterday.
+    expect(rowOf(await detailOf(staff, desk, TODAY), "BR-020").opening_qty).toBe(yesterdayOpening - 2);
   });
 });
 

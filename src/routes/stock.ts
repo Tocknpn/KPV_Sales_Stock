@@ -211,6 +211,22 @@ r.get("/stock/desks", async (c) => {
   const deskById = new Map(desks.map((d) => [d.desk_id, d]));
   const none = new Set<string>();
 
+  // A bad legacy sequence can contain an opened later day while a required
+  // operating date was never created. Surface that gap on the card so nobody
+  // mistakes the later card for usable work.
+  const missingBefore = (desk: Desk): string | null => {
+    const deskDays = historyByDesk.get(desk.desk_id) ?? [];
+    const doneDates = new Set(deskDays.filter((d) => d.status === "done").map((d) => d.ledger_date));
+    const completedBefore = [...doneDates].filter((d) => d < date).sort();
+    const lastDone = completedBefore.length ? completedBefore[completedBefore.length - 1] : undefined;
+    if (!lastDone) return null;
+    const closedDates = closedByBranch.get(desk.branch_id) ?? none;
+    for (let d = addDays(lastDone, 1); d < date; d = addDays(d, 1)) {
+      if (!doneDates.has(d) && !closedDates.has(d)) return d;
+    }
+    return null;
+  };
+
   // Cases with no day on this date show what they last held (their latest earlier day).
   const carried = new Map<string, { rows: LedgerRow[]; status: DeskDay["status"] | undefined }>();
   const withDay = new Set(days.map((d) => d.desk_id));
@@ -238,6 +254,7 @@ r.get("/stock/desks", async (c) => {
       ...card,
       mine: myCases.has(card.desk_id),
       openEarlierDate: blockedBy.get(card.desk_id) ?? null,
+      missingEarlierDate: missingBefore(desk),
       openedAt: days.find((x) => x.desk_id === card.desk_id)?.created_at ?? null,
       streak: status.streak,
       lastDoneDate: status.lastDoneDate,
@@ -596,6 +613,11 @@ async function assertCanOpen(store: Store, user: SessionUser, desk: Desk, date: 
     store.deskDays({ deskId: desk.desk_id, before: date, notStatus: "done", order: "asc", limit: 1 }),
     store.deskDays({ deskId: desk.desk_id, after: date, order: "asc", limit: 1 }),
   ]);
+  if (openEarlier[0]) {
+    throw new HttpError(409, `Finish ${openEarlier[0].ledger_date} first — that day is not Done yet`, "EARLIER_DAY_OPEN", {
+      openDate: openEarlier[0].ledger_date,
+    });
+  }
   const earlierDone = await store.deskDays({ deskId: desk.desk_id, before: date, status: "done", order: "desc", limit: 1 });
   if (earlierDone[0]) {
     const lastDone = earlierDone[0].ledger_date;
@@ -610,11 +632,6 @@ async function assertCanOpen(store: Store, user: SessionUser, desk: Desk, date: 
     }
   }
   if (existing) return { existing };
-  if (openEarlier[0]) {
-    throw new HttpError(409, `Finish ${openEarlier[0].ledger_date} first — that day is not Done yet`, "EARLIER_DAY_OPEN", {
-      openDate: openEarlier[0].ledger_date,
-    });
-  }
   // The date rule last, so "you may not record that date" is only said when the
   // date is really the only problem (assertDateWritable exempts a still-open
   // earlier day, and that case is already explained above).
@@ -955,24 +972,50 @@ r.post("/stock/desk/:deskId/reopen", requireManager, async (c) => {
   }
   const day = await getDay(store, desk.desk_id, date);
   if (!day || day.status !== "done") throw new HttpError(409, "Only a Done day can be reopened", "NOT_DONE");
-  // A day checked in later by mistake (an empty 1 Dec after a Done day) would be
-  // reopened too, or left behind as `opening`; discard the empty ones first so the
-  // reopen leaves exactly the days it should.
-  const later = await store.deskDays({ deskId: desk.desk_id, after: date, order: "asc" });
-  const discarded: string[] = [];
-  for (const step of reopenPlan(later)) {
-    if (step.move !== "discard") continue;
-    try {
-      if (await discardIfEmpty(store, desk, step.date)) discarded.push(step.date);
-    } catch (err) {
-      if (err instanceof HttpError && err.code === "DAY_HAS_ENTRIES") continue; // it holds work: reopen keeps it
-      throw err;
-    }
-  }
   const dates = await store.reopenFrom(desk.desk_id, date);
   if (dates.length === 0) throw new HttpError(409, "This desk was changed on another device — reload", "STALE");
-  await audit(store, user, "desk_day.reopen", `${desk.desk_id}/${date}`, { reason, dates, discarded }, { branchId: desk.branch_id, deskId: desk.desk_id });
+  await audit(store, user, "desk_day.reopen", `${desk.desk_id}/${date}`, { reason, dates }, { branchId: desk.branch_id, deskId: desk.desk_id });
   return c.json({ ok: true, dates });
+});
+
+// Repairs an old bad sequence such as: 8 Done, 9 absent, 10 already opened.
+// It is deliberately manager/admin-only: reset the invalid later work, create
+// the missing opening from the last completed day, then make staff finish 9
+// before they can resume 10.
+r.post("/stock/desk/:deskId/repair-missing", requireManager, async (c) => {
+  const store = storeFor(c);
+  const user = c.get("user");
+  const body = await readBody(c);
+  const today = businessDate(c.env);
+  const date = requireDate(body.date, today);
+  const reason = String(body.reason ?? "").trim();
+  if (reason.length < 3) throw new HttpError(400, "A reason is required to repair a missing day", "REASON_REQUIRED");
+  const desk = await requireDesk(store, user, c.req.param("deskId"));
+  const target = await getDay(store, desk.desk_id, date);
+  if (!target) throw new HttpError(409, "There is no later day to repair", "NOT_CHECKED_IN");
+  const [lastDone] = await store.deskDays({ deskId: desk.desk_id, before: date, status: "done", order: "desc", limit: 1 });
+  if (!lastDone) throw new HttpError(409, "There is no completed day before this repair", "NO_MISSING_DAY");
+  if (!mayReopen(user, desk.branch_id, lastDone.ledger_date, today)) {
+    throw new HttpError(403, `A manager can repair up to ${MANAGER_REOPEN_DAYS} days back. Ask an admin.`, "REOPEN_TOO_OLD");
+  }
+  const [doneDays, closed] = await Promise.all([
+    store.deskDays({ deskId: desk.desk_id, from: addDays(lastDone.ledger_date, 1), before: date, status: "done" }),
+    store.closedDays({ branchId: desk.branch_id, from: addDays(lastDone.ledger_date, 1), to: addDays(date, -1) }),
+  ]);
+  const done = new Set(doneDays.map((d) => d.ledger_date));
+  const closedDates = new Set(closed.map((d) => d.closed_date));
+  let missingDate: string | null = null;
+  for (let d = addDays(lastDone.ledger_date, 1); d < date; d = addDays(d, 1)) {
+    if (!done.has(d) && !closedDates.has(d)) { missingDate = d; break; }
+  }
+  if (!missingDate) throw new HttpError(409, "There is no missing operating day before this date", "NO_MISSING_DAY");
+  const resetDates = await store.resetFrom(desk.desk_id, date);
+  if (!resetDates.length) throw new HttpError(409, "This desk was changed on another device — reload", "STALE");
+  const created = await store.insertDeskDay({ desk_id: desk.desk_id, ledger_date: missingDate, branch_id: desk.branch_id, checked_in_by: user.accountId });
+  if (!created) throw new HttpError(409, "The missing day was created on another device — reload", "STALE");
+  await carryForward(store, lastDone, missingDate, user.accountId);
+  await audit(store, user, "desk_day.repair_missing", `${desk.desk_id}/${missingDate}`, { reason, missingDate, resetDates }, { branchId: desk.branch_id, deskId: desk.desk_id });
+  return c.json({ ok: true, missingDate, resetDates });
 });
 
 // ---------------------------------------------------------------------------

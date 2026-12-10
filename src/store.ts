@@ -274,6 +274,10 @@ export interface Store {
   // (the desk_reopen_from RPC). Compare-and-set: empty, changing nothing, when the
   // day at `date` is not Done.
   reopenFrom(deskId: string, date: string): Promise<string[]>;
+  // Resets an existing open or Done day and every later day for an authorized
+  // missing-day repair. Unlike reopenFrom it does not require the first day to
+  // be Done.
+  resetFrom(deskId: string, date: string): Promise<string[]>;
   // Clears an open day's old physical counts (counted_qty / counted_note) on
   // every row of the desk's day, so the carry uses the calculated closing. The
   // UI no longer shows or takes counts; a count typed under the old app on a
@@ -703,6 +707,9 @@ export class DemoStore implements Store {
     this.guard();
     // Compare-and-set like the SQL function: only a Done day at `date` reopens.
     if (this.db.deskDays.find((d) => d.desk_id === deskId && d.ledger_date === date)?.status !== "done") return [];
+    return this.resetDays(deskId, date);
+  }
+  private async resetDays(deskId: string, date: string) {
     const days = this.db.deskDays.filter((d) => d.desk_id === deskId && d.ledger_date >= date).sort((a, b) => a.ledger_date.localeCompare(b.ledger_date));
     for (const row of days) {
       const before = { ...row };
@@ -714,15 +721,20 @@ export class DemoStore implements Store {
       if (ledger.desk_id !== deskId || !dates.has(ledger.ledger_date)) continue;
       const before = { ...ledger };
       Object.assign(ledger, {
-        before_start_stock_in: 0, stock_in: 0, transfer_in: 0, retail_sale: 0,
-        wholesale: 0, transfer_out: 0, destock: 0, destock_note: null, move: 0,
-        withdraw: 0, stock_out_single: 0, move_qty: 0, counted_qty: null, counted_note: null,
+        before_start_stock_in: 0, stock_in: 0, retail_sale: 0, wholesale: 0,
+        destock: 0, destock_note: null, withdraw: 0, stock_out_single: 0,
+        counted_qty: null, counted_note: null,
       });
       regenerate(ledger);
       ledger.updated_at = this.now();
       this.log("daily_stock_ledger", "UPDATE", before, ledger);
     }
     return days.map((d) => d.ledger_date);
+  }
+  async resetFrom(deskId: string, date: string) {
+    this.guard();
+    if (!this.db.deskDays.some((d) => d.desk_id === deskId && d.ledger_date === date)) return [];
+    return this.resetDays(deskId, date);
   }
   async clearLedgerCounts(deskId: string, date: string) {
     this.guard();
@@ -1654,6 +1666,9 @@ class SupabaseStore implements Store {
   }
   async reopenFrom(deskId: string, date: string) {
     return this.rpc<string[]>("desk_reopen_from", { p_desk: deskId, p_date: date });
+  }
+  async resetFrom(deskId: string, date: string) {
+    return this.rpc<string[]>("desk_reset_from", { p_desk: deskId, p_date: date });
   }
   async clearLedgerCounts(deskId: string, date: string) {
     // Only rows that hold a count, so a day without old counts writes nothing.
