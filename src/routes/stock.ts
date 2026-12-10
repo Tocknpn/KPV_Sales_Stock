@@ -596,6 +596,19 @@ async function assertCanOpen(store: Store, user: SessionUser, desk: Desk, date: 
     store.deskDays({ deskId: desk.desk_id, before: date, notStatus: "done", order: "asc", limit: 1 }),
     store.deskDays({ deskId: desk.desk_id, after: date, order: "asc", limit: 1 }),
   ]);
+  const earlierDone = await store.deskDays({ deskId: desk.desk_id, before: date, status: "done", order: "desc", limit: 1 });
+  if (earlierDone[0]) {
+    const lastDone = earlierDone[0].ledger_date;
+    const [allEarlier, closed] = await Promise.all([
+      store.deskDays({ deskId: desk.desk_id, from: addDays(lastDone, 1), before: date, status: "done" }),
+      store.closedDays({ branchId: desk.branch_id, from: addDays(lastDone, 1), to: addDays(date, -1) }),
+    ]);
+    const done = new Set(allEarlier.map((d) => d.ledger_date));
+    const closedDates = new Set(closed.map((d) => d.closed_date));
+    for (let d = addDays(lastDone, 1); d < date; d = addDays(d, 1)) {
+      if (!done.has(d) && !closedDates.has(d)) throw new HttpError(409, `Finish ${d} first — that date is missing`, "MISSING_PRIOR_DAY", { missingDate: d });
+    }
+  }
   if (existing) return { existing };
   if (openEarlier[0]) {
     throw new HttpError(409, `Finish ${openEarlier[0].ledger_date} first — that day is not Done yet`, "EARLIER_DAY_OPEN", {

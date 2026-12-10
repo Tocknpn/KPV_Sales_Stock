@@ -1,6 +1,6 @@
-// Reopening a Done day reopens every later day of the case (to `opening`),
-// keeps typed numbers, clears done stamps and counts; staff redo the days in
-// date order and each close carries into the next day's opening.
+// Reopening a Done day resets it and every later day of the case to `opening`.
+// The old movements stay in the audit history, while staff re-enter each day
+// in date order from the latest completed opening balance.
 //   MM-D02  done on 11-09, 11-10, 11-11; today (11-12) not started
 import { beforeEach, describe, expect, it } from "vitest";
 import { TODAY, YESTERDAY, TOMORROW, freshApp, call, asStaff, asManager, asAdmin, on, checkIn, closeDay } from "./helpers";
@@ -30,18 +30,18 @@ async function startToday() {
 }
 
 describe("reopen cascade", () => {
-  it("manager reopen of D-3 puts D-3..today back to opening and keeps typed numbers", async () => {
+  it("manager reopen of D-3 resets D-3..today to their carried opening balances", async () => {
     const staff = await startToday();
     const manager = await asManager("B-MM");
-    const soldD2 = rowOf(await detailOf(staff, D2), SKU).retail_sale;
+    const openingD2 = rowOf(await detailOf(staff, D2), SKU).opening_qty;
     const res = await reopen(manager, D3);
     expect(res.status).toBe(200);
     for (const date of [D3, D2, D1, TODAY]) {
       const d = await detailOf(staff, date);
       expect(d.status).toBe("opening");
     }
-    expect(rowOf(await detailOf(staff, D2), SKU).retail_sale).toBe(soldD2);
-    expect(rowOf(await detailOf(staff, TODAY), SKU).retail_sale).toBe(1);
+    expect(rowOf(await detailOf(staff, D2), SKU)).toMatchObject({ opening_qty: openingD2, retail_sale: 0, stock_in: 0, before_start_stock_in: 0 });
+    expect(rowOf(await detailOf(staff, TODAY), SKU)).toMatchObject({ retail_sale: 0, stock_in: 0, before_start_stock_in: 0 });
     const days = (getStore({ DEMO_DATE: TODAY } as any) as any).db.deskDays.filter((d: any) => d.desk_id === DESK);
     expect(days.every((d: any) => d.done_by === null && d.done_at === null)).toBe(true);
   });
@@ -77,10 +77,10 @@ describe("reopen cascade", () => {
     const before = rowOf(await detailOf(staff, D3), SKU);
     await reopen(await asManager("B-MM"), D3);
     await checkIn(staff, DESK, D3);
-    expect((await retail(staff, D3, before.retail_sale + 1)).status).toBe(200);
+    expect((await retail(staff, D3, 1)).status).toBe(200);
     expect((await closeDay(staff, DESK, D3)).status).toBe(200);
     const after = rowOf(await detailOf(staff, D3), SKU);
-    expect(after.closing_qty).toBe(before.closing_qty - 1);
+    expect(after.closing_qty).toBe(before.opening_qty - 1);
     expect(rowOf(await detailOf(staff, D2), SKU).opening_qty).toBe(after.closing_qty);
   });
 
@@ -92,13 +92,12 @@ describe("reopen cascade", () => {
     expect(ledgerRow(D3).counted_qty).toBeNull();
     expect(ledgerRow(D3).counted_note).toBeNull();
     await checkIn(staff, DESK, D3);
-    const sold = rowOf(await detailOf(staff, D3), SKU).retail_sale;
-    await retail(staff, D3, sold + 1);
+    await retail(staff, D3, 1);
     expect((await closeDay(staff, DESK, D3)).status).toBe(200);
     expect(rowOf(await detailOf(staff, D2), SKU).opening_qty).toBe(ledgerRow(D3).closing_qty);
   });
 
-  it("closing a corrected day refuses when the next day would go negative", async () => {
+  it("resetting later days removes stale movements before the corrected carry", async () => {
     const staff = await asStaff("B-MM");
     // D-2 sold everything it had.
     const row = ledgerRow(D2);
@@ -109,11 +108,8 @@ describe("reopen cascade", () => {
     await checkIn(staff, DESK, D3);
     const sold = rowOf(await detailOf(staff, D3), SKU).retail_sale;
     await retail(staff, D3, sold + 1);
-    const res = await closeDay(staff, DESK, D3);
-    expect(res.status).toBe(409);
-    expect(res.json.code).toBe("NEXT_DAY_NEGATIVE");
-    expect(res.json).toMatchObject({ sku_id: SKU, date: D2 });
-    expect((await detailOf(staff, D3)).status).toBe("check_in");
+    expect((await closeDay(staff, DESK, D3)).status).toBe(200);
+    expect(rowOf(await detailOf(staff, D2), SKU).opening_qty).toBe(ledgerRow(D3).closing_qty);
   });
 
   it("reopen answers with the reopened dates", async () => {

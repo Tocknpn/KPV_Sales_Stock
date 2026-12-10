@@ -5,7 +5,7 @@ import type { Context } from "hono";
 import type { Desk, DeskDay, Env, SessionUser } from "./types";
 import { getStore, type Store } from "./store";
 import { assertBranchAccess } from "./auth";
-import { isLive, isValidDate } from "./time";
+import { addDays, isLive, isValidDate } from "./time";
 import { cachedStore, listHaving } from "./cachedStore";
 import { dataMode } from "./dataMode";
 
@@ -137,6 +137,15 @@ export async function requireOpenDay(store: Store, user: SessionUser, deskId: st
   assertDateWritable(user, date, today, day);
   if (!day) throw new HttpError(409, "This desk has not been checked in for that date", "NOT_CHECKED_IN");
   if (day.status === "done") throw new HttpError(423, "This day is Done and locked for this Desk", "DAY_LOCKED");
+  const earlier = await store.deskDays({ deskId, before: date, order: "asc" });
+  const lastDone = [...earlier].reverse().find((d) => d.status === "done");
+  if (lastDone) {
+    const closed = new Set((await store.closedDays({ branchId: day.branch_id, from: addDays(lastDone.ledger_date, 1), to: addDays(date, -1) })).map((d) => d.closed_date));
+    const done = new Set(earlier.filter((d) => d.status === "done").map((d) => d.ledger_date));
+    for (let d = addDays(lastDone.ledger_date, 1); d < date; d = addDays(d, 1)) {
+      if (!closed.has(d) && !done.has(d)) throw new HttpError(409, `Finish ${d} first — that date is missing`, "MISSING_PRIOR_DAY", { missingDate: d });
+    }
+  }
   const [openEarlier] = await store.deskDays({ deskId, before: date, notStatus: "done", order: "asc", limit: 1 });
   if (openEarlier) {
     throw new HttpError(409, `Finish ${openEarlier.ledger_date} first — that day is not Done yet`, "EARLIER_DAY_OPEN", {

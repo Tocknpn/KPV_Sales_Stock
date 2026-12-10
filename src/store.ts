@@ -270,7 +270,7 @@ export interface Store {
   // when the row does not exist.
   ledgerAdd(key: LedgerKey, field: "transfer_in" | "transfer_out" | "move", delta: number, actor: string | null): Promise<number | null>;
   // Reopens a desk's day and every later day: status back to `opening`, done
-  // stamps and counts cleared, typed numbers kept. Returns the dates, ascending
+  // stamps and every editable movement cleared. Returns the dates, ascending
   // (the desk_reopen_from RPC). Compare-and-set: empty, changing nothing, when the
   // day at `date` is not Done.
   reopenFrom(deskId: string, date: string): Promise<string[]>;
@@ -712,10 +712,13 @@ export class DemoStore implements Store {
     const dates = new Set(days.map((d) => d.ledger_date));
     for (const ledger of this.db.ledger) {
       if (ledger.desk_id !== deskId || !dates.has(ledger.ledger_date)) continue;
-      if (ledger.counted_qty == null && ledger.counted_note == null) continue;
       const before = { ...ledger };
-      ledger.counted_qty = null;
-      ledger.counted_note = null;
+      Object.assign(ledger, {
+        before_start_stock_in: 0, stock_in: 0, transfer_in: 0, retail_sale: 0,
+        wholesale: 0, transfer_out: 0, destock: 0, destock_note: null, move: 0,
+        withdraw: 0, stock_out_single: 0, move_qty: 0, counted_qty: null, counted_note: null,
+      });
+      regenerate(ledger);
       ledger.updated_at = this.now();
       this.log("daily_stock_ledger", "UPDATE", before, ledger);
     }
