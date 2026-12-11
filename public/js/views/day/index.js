@@ -25,7 +25,6 @@ import { state } from "../../state.js";
 import { toast, openSheet, closeSheet, openActionSheet, successOverlay } from "../../ui.js";
 import { fmtBaht, fmtInt, fmtDate, escapeHtml, statusPillClasses } from "../../util.js";
 import { t, getLang } from "../../i18n.js";
-import { printReportPdf } from "../../pdf-download.js";
 import { closingOf, groupKeyOf, renderRow, patchRow, headerHtml, gridTemplate, gridMinWidth, columnsFor, skuName } from "./row.js";
 import { createSaveQueue, clampQty } from "./save-queue.js";
 import {
@@ -821,6 +820,11 @@ function openMenu() {
 async function printDailyStock() {
   if (!S) return;
   const screen = S;
+  // Open synchronously from the menu tap, before any save/API awaits. Browsers
+  // block window.open after an async boundary and leave the user with no print
+  // target (or an empty about:blank tab).
+  const printTab = openPrintTab();
+  if (!printTab) return toast(t("day.printPopupBlocked"), "error");
   try {
     if (screen.status === "opening") {
       commitOpeningInputs(screen);
@@ -833,22 +837,18 @@ async function printDailyStock() {
     }
     const html = await api.dailyStockPrintHtml(screen.deskCard.desk_id, screen.date, getLang());
     const filename = `daily-stock-${screen.deskCard.display_name}-${screen.date}.pdf`;
-    // The report is a real paginated sheet, so it is printed (Save as PDF)
-    // instead of being screenshotted — a screenshot was 30 MB per case and cut
-    // rows in half. A browser that refuses to print a hidden frame gets the
-    // report in a print tab instead, which is the same fallback the proposal
-    // print uses.
-    const printTab = openPrintTab();
-    await printReportPdf(html, filename, {
-      openTab: () => {
-        if (!printTab) return toast(t("day.printPopupBlocked"), "error");
-        printTab.document.open();
-        printTab.document.write(html);
-        printTab.document.close();
-      },
-    });
-    if (printTab && !printTab.closed && printTab.location.href === "about:blank") printTab.close();
+    if (printTab.closed) return;
+    printTab.document.open();
+    printTab.document.write(html);
+    printTab.document.close();
+    // Set after document.write so the browser suggests a useful Save as PDF name.
+    printTab.document.title = filename;
+    // Wait until the report and its fonts are ready before opening the print UI.
+    await printTab.document.fonts?.ready;
+    printTab.focus();
+    printTab.print();
   } catch (err) {
+    if (!printTab.closed) printTab.close();
     toast(err.message || t("day.saveFailed"), "error");
   }
 }
