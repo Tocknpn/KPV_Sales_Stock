@@ -23,9 +23,7 @@
     "guide:build": "node scripts/guidebook/build.mjs && node scripts/guidebook/check.mjs"
   },
   "dependencies": {
-    "hono": "^4.6.0",
-    "html2canvas": "^1.4.1",
-    "jspdf": "^4.2.1"
+    "hono": "^4.6.0"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261023.1",

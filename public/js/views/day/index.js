@@ -20,12 +20,12 @@
 // return / withdraw) scrolls sideways with the SKU column pinned.
 //
 // stock.js owns the case cards and opens this with mountDay(deskCard, date, hooks).
-import { api } from "../../api.js";
+import { api, openPrintTab } from "../../api.js";
 import { state } from "../../state.js";
 import { toast, openSheet, closeSheet, openActionSheet, successOverlay } from "../../ui.js";
 import { fmtBaht, fmtInt, fmtDate, escapeHtml, statusPillClasses } from "../../util.js";
 import { t, getLang } from "../../i18n.js";
-import { downloadReportPdf } from "../../pdf-download.js";
+import { printReportPdf } from "../../pdf-download.js";
 import { closingOf, groupKeyOf, renderRow, patchRow, headerHtml, gridTemplate, gridMinWidth, columnsFor, skuName } from "./row.js";
 import { createSaveQueue, clampQty } from "./save-queue.js";
 import {
@@ -832,7 +832,22 @@ async function printDailyStock() {
       if (screen.queue.hasUnsaved()) throw new Error(t("day.unsaved"));
     }
     const html = await api.dailyStockPrintHtml(screen.deskCard.desk_id, screen.date, getLang());
-    await downloadReportPdf(html, `daily-stock-${screen.deskCard.display_name}-${screen.date}.pdf`);
+    const filename = `daily-stock-${screen.deskCard.display_name}-${screen.date}.pdf`;
+    // The report is a real paginated sheet, so it is printed (Save as PDF)
+    // instead of being screenshotted — a screenshot was 30 MB per case and cut
+    // rows in half. A browser that refuses to print a hidden frame gets the
+    // report in a print tab instead, which is the same fallback the proposal
+    // print uses.
+    const printTab = openPrintTab();
+    await printReportPdf(html, filename, {
+      openTab: () => {
+        if (!printTab) return toast(t("day.printPopupBlocked"), "error");
+        printTab.document.open();
+        printTab.document.write(html);
+        printTab.document.close();
+      },
+    });
+    if (printTab && !printTab.closed && printTab.location.href === "about:blank") printTab.close();
   } catch (err) {
     toast(err.message || t("day.saveFailed"), "error");
   }
