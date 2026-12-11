@@ -13,6 +13,7 @@ import { buildCaseHistory } from "../caseHistory";
 import { listHaving } from "../cachedStore";
 import { snapshotStore } from "../stockReadSnapshot";
 import { bahtOf, valueLak, buildDeskCards, buildDeskDetail, buildCalendarMonth, carryQty, computeClosing, parseQty, stepFields, validateDeskDay } from "../logic";
+import { renderDailyStockPrint } from "../print/dailyStock";
 import type { Desk, DeskDay, LedgerRow, MasterSku, SessionUser, StaffAccount, Transfer } from "../types";
 
 // Mounted behind requireAuth in src/index.ts.
@@ -579,6 +580,13 @@ export async function deskDetail(c: Ctx, store: Store, user: SessionUser, deskId
 
 // ?date=latest resolves to the desk's most recent recorded day — "what is on
 // this desk right now" for screens that are not tied to one date.
+r.get("/stock/desk/:deskId/print", async (c) => {
+  const store = storeFor(c);
+  const user = c.get("user");
+  const date = requireDate(c.req.query("date"), businessDate(c.env));
+  return c.html(renderDailyStockPrint(await deskDetail(c, store, user, c.req.param("deskId"), date)));
+});
+
 r.get("/stock/desk/:deskId", async (c) => {
   const rawStore = storeFor(c);
   const today = businessDate(c.env);

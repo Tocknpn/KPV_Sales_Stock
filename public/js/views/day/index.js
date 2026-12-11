@@ -20,7 +20,7 @@
 // return / withdraw) scrolls sideways with the SKU column pinned.
 //
 // stock.js owns the case cards and opens this with mountDay(deskCard, date, hooks).
-import { api } from "../../api.js";
+import { api, openPrintTab } from "../../api.js";
 import { state } from "../../state.js";
 import { toast, openSheet, closeSheet, openActionSheet, successOverlay } from "../../ui.js";
 import { fmtBaht, fmtInt, fmtDate, escapeHtml, statusPillClasses } from "../../util.js";
@@ -36,7 +36,7 @@ import {
   openRemoveItemSheet,
 } from "./sheets.js";
 import { renderHistory } from "./history.js";
-import { addPlan, addItems, STEP_CHANGED_CODES, nextDayNegativeText } from "./day-rules.js";
+import { addPlan, addItems, shouldSaveBeforeAddingSku, STEP_CHANGED_CODES, nextDayNegativeText } from "./day-rules.js";
 import { confirmDraft, draftErrorText } from "./draft.js";
 import { changesForFields, restoreStoredRows } from "./changes.js";
 import { replaceQuery } from "../../router.js";
@@ -635,7 +635,15 @@ function commitOpeningInputs(screen = S) {
 async function persistOpening(screen, { create = false } = {}) {
   if (create && screen.draft) await api.checkIn(screen.deskCard.desk_id, screen.date);
   const changes = openingChanges(screen);
-  if (changes.length) await api.saveChanges(screen.deskCard.desk_id, { date: screen.date, changes });
+  if (changes.length) {
+    const res = await api.saveChanges(screen.deskCard.desk_id, { date: screen.date, changes });
+    for (const serverRow of res.rows ?? []) {
+      const stored = screen.stored.get(serverRow.sku_id);
+      const row = screen.rows.find((item) => item.sku_id === serverRow.sku_id);
+      if (stored) Object.assign(stored, serverRow);
+      if (row) Object.assign(row, serverRow);
+    }
+  }
   screen.openingDirty = false;
   return changes.length;
 }
@@ -788,23 +796,50 @@ function onFocusIn(e) {
 
 function openMenu() {
   const info = { label: t("day.caseInfo"), value: "info" };
+  const print = { label: t("day.printPdf"), value: "print" };
   // A day still in its opening step may be discarded when nothing was typed:
   // the way out of a ① tapped by mistake (before 2026-12-01 that was final).
   const discard = S?.status === "opening" && !S.draft ? [{ label: t("day.discard"), value: "discard" }] : [];
   // A Done day is read-only: only Case info is offered there.
   const editOpening = S && !S.readOnly && S.status !== "done" ? [{ label: t("day.editOpeningBalance"), value: "edit-opening" }] : [];
   const options = S?.readOnly
-    ? [info, ...discard]
-    : [info, ...discard, ...editOpening, { label: t("stock.addSku"), value: "add" }, { label: t("day.removeItem"), value: "remove" }, { label: t("day.safeDrop"), value: "safe" }];
+    ? [info, print, ...discard]
+    : [info, print, ...discard, ...editOpening, { label: t("stock.addSku"), value: "add" }, { label: t("day.removeItem"), value: "remove" }, { label: t("day.safeDrop"), value: "safe" }];
   openActionSheet(t("day.menu"), options, async (opt) => {
     if (!S) return;
     if (opt.value === "info") return openCaseInfoSheet(S.ctx);
+    if (opt.value === "print") return printDailyStock();
     if (opt.value === "safe") return openSafeDropSheet(S.ctx);
     if (opt.value === "remove") return openRemoveItemSheet(S.ctx);
     if (opt.value === "add") return addSkus();
     if (opt.value === "edit-opening") return openOpeningBalanceSheet();
     if (opt.value === "discard") return discardDay();
   });
+}
+
+async function printDailyStock() {
+  if (!S) return;
+  const screen = S;
+  const printTab = openPrintTab();
+  try {
+    if (screen.status === "opening") {
+      commitOpeningInputs(screen);
+      await persistOpening(screen, { create: screen.draft });
+    } else if (screen.status === "check_in") {
+      if (!(await persistCloseDraft(screen))) throw new Error(t("day.saveFailed"));
+    } else {
+      await screen.queue.flushAll();
+      if (screen.queue.hasUnsaved()) throw new Error(t("day.unsaved"));
+    }
+    const html = await api.dailyStockPrintHtml(screen.deskCard.desk_id, screen.date);
+    if (!printTab) return toast(t("day.printPopupBlocked"), "error");
+    printTab.document.open();
+    printTab.document.write(html);
+    printTab.document.close();
+  } catch (err) {
+    printTab?.close();
+    toast(err.message || t("day.saveFailed"), "error");
+  }
 }
 
 function openOpeningBalanceSheet() {
@@ -912,6 +947,17 @@ async function discardDay() {
 async function addSkus() {
   if (!S || S.readOnly) return;
   const screen = S;
+  // Adding succeeds by reloading the grid. Persist the local Opening Balance
+  // draft first, otherwise the reload replaces typed quantities with zeroes.
+  if (shouldSaveBeforeAddingSku(screen.status)) {
+    commitOpeningInputs(screen);
+    try {
+      await persistOpening(screen, { create: screen.draft });
+    } catch (err) {
+      toast(err.message || t("day.saveFailed"), "error");
+      return;
+    }
+  }
   await screen.queue.flushAll();
   const { deskCard, date, hooks } = screen;
   const opening = screen.status === "opening";

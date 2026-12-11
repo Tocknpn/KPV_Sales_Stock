@@ -2,13 +2,18 @@
 // min-stock chip (public/js/util.js).
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain browser ES module without types
-import { addPlan, addItems, nextDayNegativeText, reopenRange, STEP_CHANGED_CODES } from "../public/js/views/day/day-rules.js";
+import { addPlan, addItems, nextDayNegativeText, reopenRange, STEP_CHANGED_CODES, shouldSaveBeforeAddingSku } from "../public/js/views/day/day-rules.js";
 // @ts-expect-error plain browser ES module without types
 import { reorderChip, fmtPlanLine } from "../public/js/util.js";
 
 const sku = (sku_id: string) => ({ sku_id });
 
 describe("add SKU plan", () => {
+  it("saves the local Opening Balance draft before a new SKU reloads the grid", () => {
+    expect(shouldSaveBeforeAddingSku("opening")).toBe(true);
+    expect(shouldSaveBeforeAddingSku("check_in")).toBe(false);
+  });
+
   it("opening step: asks an opening only for SKUs the day did not carry; carried ones go with 0", () => {
     const skus = [sku("A"), sku("B"), sku("C")];
     const plan = addPlan(skus, true, ["B", "X"]);

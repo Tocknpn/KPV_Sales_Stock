@@ -135,6 +135,7 @@ export const api = {
   repairMissingDay: (deskId, payload) => post(`/stock/desk/${deskId}/repair-missing`, payload),
   // payload = { date, items: [{ sku_id, opening_qty? }] }
   addDeskSkus: (deskId, payload) => post(`/stock/desk/${deskId}/sku`, payload),
+  dailyStockPrintHtml: async (deskId, date) => (await send(`/stock/desk/${encodeURIComponent(deskId)}/print?${query({ date })}`)).text(),
   removeDeskSku: (deskId, skuId, date) => request(`/stock/desk/${deskId}/sku/${encodeURIComponent(skuId)}?${query({ date })}`, { method: "DELETE" }),
 
   undoMove: (ticketId, clientRef) => post(`/moves/${encodeURIComponent(ticketId)}/undo`, { clientRef }),

@@ -20,6 +20,10 @@ export function addItems(skus, field, qtys) {
   return skus.map((s) => ({ sku_id: s.sku_id, [field]: qtys.get(s.sku_id) ?? 0 }));
 }
 
+// Opening Balance edits stay local until confirmation. Adding a SKU reloads
+// the grid, so that draft must reach the server first.
+export const shouldSaveBeforeAddingSku = (status) => status === "opening";
+
 // Error codes meaning the day moved on elsewhere (another device confirmed,
 // closed or reopened it): the screen reloads to show the right step.
 export const STEP_CHANGED_CODES = new Set(["EARLIER_DAY_OPEN", "FIELD_NOT_IN_STEP", "BAD_TRANSITION"]);
