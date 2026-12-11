@@ -189,6 +189,10 @@ export function openPrintTab() {
   return window.open("", "_blank");
 }
 
+// Some in-app browsers return the current app window instead of a real popup.
+// Never document.write into that window: it would erase the running app.
+export const isSeparatePrintTab = (tab, current = window) => Boolean(tab && tab !== current && !tab.closed);
+
 export async function fillPrintTab(win, id) {
   try {
     const html = await api.documentPrintHtml(id);

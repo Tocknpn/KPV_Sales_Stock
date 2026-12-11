@@ -23,5 +23,7 @@ describe("daily stock print", () => {
     expect(response.text).toContain('class="board-cell stock-in"');
     expect(response.text).toContain('class="board-cell closing"');
     expect(response.text).toContain("display:table-header-group");
+    expect(response.text).toContain('class="print-group"');
+    expect(response.text).toContain("pcs ·");
   });
 });

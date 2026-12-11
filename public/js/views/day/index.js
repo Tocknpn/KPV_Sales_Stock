@@ -20,7 +20,7 @@
 // return / withdraw) scrolls sideways with the SKU column pinned.
 //
 // stock.js owns the case cards and opens this with mountDay(deskCard, date, hooks).
-import { api, openPrintTab } from "../../api.js";
+import { api, openPrintTab, isSeparatePrintTab } from "../../api.js";
 import { state } from "../../state.js";
 import { toast, openSheet, closeSheet, openActionSheet, successOverlay } from "../../ui.js";
 import { fmtBaht, fmtInt, fmtDate, escapeHtml, statusPillClasses } from "../../util.js";
@@ -822,6 +822,10 @@ async function printDailyStock() {
   const screen = S;
   const printTab = openPrintTab();
   try {
+    if (!isSeparatePrintTab(printTab)) throw new Error(t("day.printPopupBlocked"));
+    // The report becomes a self-contained blob page instead of an about:blank
+    // document. Refreshing that tab cannot erase the running case screen.
+    try { printTab.opener = null; } catch {}
     if (screen.status === "opening") {
       commitOpeningInputs(screen);
       await persistOpening(screen, { create: screen.draft });
@@ -832,10 +836,7 @@ async function printDailyStock() {
       if (screen.queue.hasUnsaved()) throw new Error(t("day.unsaved"));
     }
     const html = await api.dailyStockPrintHtml(screen.deskCard.desk_id, screen.date);
-    if (!printTab) return toast(t("day.printPopupBlocked"), "error");
-    printTab.document.open();
-    printTab.document.write(html);
-    printTab.document.close();
+    printTab.location.replace(URL.createObjectURL(new Blob([html], { type: "text/html" })));
   } catch (err) {
     printTab?.close();
     toast(err.message || t("day.saveFailed"), "error");
