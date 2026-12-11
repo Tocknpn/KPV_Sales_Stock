@@ -13,11 +13,15 @@ describe("daily stock print", () => {
     expect(response.text).toContain("Desk 01");
     expect(response.text).toContain(TODAY);
     expect(response.text).toContain("Opening");
-    expect(response.text).toContain("Stock In");
+    expect(response.text).toContain("Stock-in");
     expect(response.text).toContain("Summary");
     expect(response.text).toContain("Total SKUs");
     expect(response.text).toContain("Total grams");
     expect(response.text).toContain("Total Baht weight");
-    expect(response.text).toContain("table-header-group");
+    expect(response.text).toContain('class="stock-board"');
+    expect(response.text).toContain('class="board-cell opening"');
+    expect(response.text).toContain('class="board-cell stock-in"');
+    expect(response.text).toContain('class="board-cell closing"');
+    expect(response.text).toContain("display:table-header-group");
   });
 });
