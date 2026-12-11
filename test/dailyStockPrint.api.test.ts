@@ -24,9 +24,13 @@ describe("daily stock print", () => {
     expect(response.text).toContain('class="board-cell opening"');
     expect(response.text).toContain('class="board-cell stock-in"');
     expect(response.text).toContain('class="board-cell closing"');
+    expect(response.text).toContain('class="download-pdf no-print"');
+    expect(response.text).toContain("Download PDF");
+    expect(response.text).toContain("Choose Save as PDF in the print dialog");
     expect(response.text).toContain("display: table-header-group");
     expect(response.text).toContain('class="print-group"');
     expect(response.text).toContain("pcs ·");
+    expect(response.text).toContain('download-pdf');
   });
 
   // The sheet is printed, not screenshotted, so its pagination has to be real:
@@ -59,9 +63,10 @@ describe("daily stock print", () => {
     expect(text).not.toMatch(/\.sku-cell\s*\{[^}]*display:\s*flex/);
     // No border-spacing rule: its sub-pixel rounding pushed rows onto the next page.
     expect(text).not.toMatch(/border-spacing\s*:/);
-    // The print button never lands on paper.
+    // Screen actions never land on paper.
     expect(text).toContain("no-print");
     expect(text).toContain("@media print");
+    expect(text).toMatch(/\.no-print\s*\{\s*display:\s*none\s*!important/);
   });
 
   it("repeats the case identity on every page", async () => {
@@ -149,5 +154,6 @@ describe("daily stock print", () => {
     expect(response.text).toContain("ຍອດປິດ");
     expect(response.text).toContain("ໜ້າ");
     expect(response.text).toContain("ລາຍເຊັນ");
+    expect(response.text).toContain("ດາວໂຫຼດ PDF");
   });
 });

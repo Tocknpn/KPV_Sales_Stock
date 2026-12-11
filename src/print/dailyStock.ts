@@ -21,12 +21,12 @@ export type DailyStockPrint = { display_name: string; date: string; branch_name:
 export type Labels = {
   title: string; case: string; date: string; branch: string; status: string; staff: string; sku: string; opening: string;
   stockIn: string; retail: string; wholesale: string; returned: string; withdraw: string; closing: string; summary: string;
-  totalSkus: string; groupPieces: string; pieces: string; grams: string; baht: string; single: string; page: string; signature: string;
+  totalSkus: string; groupPieces: string; pieces: string; grams: string; baht: string; single: string; page: string; signature: string; print: string; downloadPdf: string; downloadHelp: string;
 };
 
 export const LABELS: Record<"lo" | "en", Labels> = {
-  lo: { title: "ສະຕັອກປະຈຳວັນ", case: "ຕູ້", date: "ວັນທີ", branch: "ສາຂາ", status: "ສະຖານະ", staff: "ພະນັກງານ", sku: "ລາຍການ", opening: "ຍອດເປີດ", stockIn: "ເຂົ້າ", retail: "ຂາຍຍ່ອຍ", wholesale: "ຂາຍສົ່ງ", returned: "ສົ່ງຄືນ", withdraw: "ຖອນ", closing: "ຍອດປິດ", summary: "ສະຫຼຸບປະຈຳວັນ", totalSkus: "ຈຳນວນ SKU", groupPieces: "ຊິ້ນ", pieces: "ຍອດປິດ (ຊິ້ນ)", grams: "ນ້ຳໜັກ (ກຣາມ)", baht: "ນ້ຳໜັກ (ບາດ)", single: "ຂາຍອອກ", page: "ໜ້າ", signature: "ລາຍເຊັນ" },
-  en: { title: "Daily Stock", case: "Case", date: "Date", branch: "Branch", status: "Status", staff: "Staff", sku: "SKU", opening: "Opening", stockIn: "Stock-in", retail: "Retail", wholesale: "Wholesale", returned: "Return", withdraw: "Withdraw", closing: "Closing", summary: "Daily Summary", totalSkus: "Total SKUs", groupPieces: "pcs", pieces: "Closing pieces", grams: "Total grams", baht: "Total Baht weight", single: "Stock out", page: "Page", signature: "Signature" },
+  lo: { title: "ສະຕັອກປະຈຳວັນ", case: "ຕູ້", date: "ວັນທີ", branch: "ສາຂາ", status: "ສະຖານະ", staff: "ພະນັກງານ", sku: "ລາຍການ", opening: "ຍອດເປີດ", stockIn: "ເຂົ້າ", retail: "ຂາຍຍ່ອຍ", wholesale: "ຂາຍສົ່ງ", returned: "ສົ່ງຄືນ", withdraw: "ຖອນ", closing: "ຍອດປິດ", summary: "ສະຫຼຸບປະຈຳວັນ", totalSkus: "ຈຳນວນ SKU", groupPieces: "ຊິ້ນ", pieces: "ຍອດປິດ (ຊິ້ນ)", grams: "ນ້ຳໜັກ (ກຣາມ)", baht: "ນ້ຳໜັກ (ບາດ)", single: "ຂາຍອອກ", page: "ໜ້າ", signature: "ລາຍເຊັນ", print: "ພິມ", downloadPdf: "ດາວໂຫຼດ PDF", downloadHelp: "ເລືອກ Save as PDF ໃນໜ້າພິມ" },
+  en: { title: "Daily Stock", case: "Case", date: "Date", branch: "Branch", status: "Status", staff: "Staff", sku: "SKU", opening: "Opening", stockIn: "Stock-in", retail: "Retail", wholesale: "Wholesale", returned: "Return", withdraw: "Withdraw", closing: "Closing", summary: "Daily Summary", totalSkus: "Total SKUs", groupPieces: "pcs", pieces: "Closing pieces", grams: "Total grams", baht: "Total Baht weight", single: "Stock out", page: "Page", signature: "Signature", print: "Print", downloadPdf: "Download PDF", downloadHelp: "Choose Save as PDF in the print dialog" },
 };
 
 const escape = (value: unknown) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
@@ -97,11 +97,12 @@ export function renderDailyStockPrint(detail: DailyStockPrint): string {
   // element the print engine repeats, so a number in it would be identical on
   // every page. It lives in the @page footer band instead (printCss).
   const strip = `<div class="strip"><div class="strip-main"><b>${L.title}</b><i>·</i><span>${L.case}: <b class="strip-case">${escape(detail.display_name)}</b></span><i>·</i><span>${escape(detail.date)}</span><i>·</i><span>${escape(detail.branch_name)}</span></div><div class="strip-sub"><span>${L.status}: <b>${escape(statusLabel(detail.status))}</b></span><span>${L.staff}: <b>${escape(detail.lastActorName || "-")}</b></span><span class="strip-page">${L.sku}: <b>${qty(detail.rows.length)}</b></span></div></div>`;
+  const filename = `${L.title} - ${detail.display_name} - ${detail.date}.pdf`;
 
   return `<!doctype html><html lang="${lo ? "lo" : "en"}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${L.title} - ${escape(detail.display_name)} - ${escape(detail.date)}</title><style>
 ${printCss(L, detail)}
   </style></head><body>
-  <div class="actions no-print"><button onclick="window.print()">${L.title} · Print</button></div>
+  <div class="actions no-print"><button class="print-report no-print" onclick="window.print()">${L.print}</button><button class="download-pdf no-print" onclick="downloadPdf()">${L.downloadPdf}</button><span class="download-hint">${L.downloadHelp}</span></div>
   <main class="report">
     <table class="stock-board ${dynamic ? "dynamic" : "single"}">
       ${colgroup}
@@ -118,7 +119,7 @@ ${printCss(L, detail)}
       </tbody>
     </table>
   </main>
-  <script>${PAGE_NUMBER_SCRIPT}</script>
+  <script>document.title=${JSON.stringify(filename)}; function downloadPdf(){document.title=${JSON.stringify(filename)};window.print()}</script><script>${PAGE_NUMBER_SCRIPT}</script>
 </body></html>`;
 }
 
@@ -180,9 +181,11 @@ const printCss = (L: Labels, detail: DailyStockPrint) => `
     }
     .report { width: 283mm; margin: 0 auto; background: #fff; }
 
-    /* The on-screen Print button only; never printed. */
+    /* On-screen print / save controls only; never printed. */
     .actions { display: flex; justify-content: center; padding: 8mm 0 4mm; }
-    .actions button { border: 0; border-radius: 8px; background: #990000; color: #fff; padding: 9px 16px; font: inherit; font-weight: 700; cursor: pointer; }
+    .actions button { border: 0; border-radius: 8px; background: #990000; color: #fff; padding: 9px 16px; margin: 0 4px; font: inherit; font-weight: 700; cursor: pointer; }
+    .actions .download-pdf { background: #176b45; }
+    .download-hint { align-self: center; margin-left: 6px; color: #4a5361; font-size: 8pt; }
 
     /* Every page opens with the strip, so page 1 needs no separate cover block:
        one identity block, repeated, is what makes a loose sheet readable. */
