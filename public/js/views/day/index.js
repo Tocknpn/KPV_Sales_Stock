@@ -20,11 +20,12 @@
 // return / withdraw) scrolls sideways with the SKU column pinned.
 //
 // stock.js owns the case cards and opens this with mountDay(deskCard, date, hooks).
-import { api, openPrintTab, isSeparatePrintTab } from "../../api.js";
+import { api } from "../../api.js";
 import { state } from "../../state.js";
 import { toast, openSheet, closeSheet, openActionSheet, successOverlay } from "../../ui.js";
 import { fmtBaht, fmtInt, fmtDate, escapeHtml, statusPillClasses } from "../../util.js";
-import { t } from "../../i18n.js";
+import { t, getLang } from "../../i18n.js";
+import { downloadReportPdf } from "../../pdf-download.js";
 import { closingOf, groupKeyOf, renderRow, patchRow, headerHtml, gridTemplate, gridMinWidth, columnsFor, skuName } from "./row.js";
 import { createSaveQueue, clampQty } from "./save-queue.js";
 import {
@@ -796,7 +797,7 @@ function onFocusIn(e) {
 
 function openMenu() {
   const info = { label: t("day.caseInfo"), value: "info" };
-  const print = { label: t("day.printPdf"), value: "print" };
+  const print = { label: t("day.downloadPdf"), value: "print" };
   // A day still in its opening step may be discarded when nothing was typed:
   // the way out of a ① tapped by mistake (before 2026-12-01 that was final).
   const discard = S?.status === "opening" && !S.draft ? [{ label: t("day.discard"), value: "discard" }] : [];
@@ -820,12 +821,7 @@ function openMenu() {
 async function printDailyStock() {
   if (!S) return;
   const screen = S;
-  const printTab = openPrintTab();
   try {
-    if (!isSeparatePrintTab(printTab)) throw new Error(t("day.printPopupBlocked"));
-    // The report becomes a self-contained blob page instead of an about:blank
-    // document. Refreshing that tab cannot erase the running case screen.
-    try { printTab.opener = null; } catch {}
     if (screen.status === "opening") {
       commitOpeningInputs(screen);
       await persistOpening(screen, { create: screen.draft });
@@ -835,10 +831,9 @@ async function printDailyStock() {
       await screen.queue.flushAll();
       if (screen.queue.hasUnsaved()) throw new Error(t("day.unsaved"));
     }
-    const html = await api.dailyStockPrintHtml(screen.deskCard.desk_id, screen.date);
-    printTab.location.replace(URL.createObjectURL(new Blob([html], { type: "text/html" })));
+    const html = await api.dailyStockPrintHtml(screen.deskCard.desk_id, screen.date, getLang());
+    await downloadReportPdf(html, `daily-stock-${screen.deskCard.display_name}-${screen.date}.pdf`);
   } catch (err) {
-    printTab?.close();
     toast(err.message || t("day.saveFailed"), "error");
   }
 }

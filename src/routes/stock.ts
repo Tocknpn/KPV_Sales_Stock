@@ -584,7 +584,7 @@ r.get("/stock/desk/:deskId/print", async (c) => {
   const store = storeFor(c);
   const user = c.get("user");
   const date = requireDate(c.req.query("date"), businessDate(c.env));
-  return c.html(renderDailyStockPrint(await deskDetail(c, store, user, c.req.param("deskId"), date)));
+  return c.html(renderDailyStockPrint({ ...(await deskDetail(c, store, user, c.req.param("deskId"), date)), lang: c.req.query("lang") === "lo" ? "lo" : "en" }));
 });
 
 r.get("/stock/desk/:deskId", async (c) => {

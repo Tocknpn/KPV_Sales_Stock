@@ -26,4 +26,14 @@ describe("daily stock print", () => {
     expect(response.text).toContain('class="print-group"');
     expect(response.text).toContain("pcs ·");
   });
+
+  it("renders Lao report labels when the app language is Lao", async () => {
+    const staff = await asStaff("B-MM");
+    const response = await call(staff, "GET", `/stock/desk/MM-D01/print?date=${TODAY}&lang=lo`);
+
+    expect(response.status).toBe(200);
+    expect(response.text).toContain("ສະຕັອກປະຈຳວັນ");
+    expect(response.text).toContain("ຍອດເປີດ");
+    expect(response.text).toContain("ຍອດປິດ");
+  });
 });
