@@ -1,6 +1,6 @@
 // Pure helpers for showing SKUs grouped by type (SKU picker, Settings > SKU).
 // No DOM here, so they are unit-tested in node.
-import { productName } from "./i18n.js";
+import { productName, t } from "./i18n.js";
 
 const nameOf = (s) => productName(s.name_en, s.name_lo) ?? "";
 
@@ -9,7 +9,9 @@ const nameOf = (s) => productName(s.name_en, s.name_lo) ?? "";
 // An inactive type still groups its SKUs.
 export function groupSkusByType(skus, types, weights) {
   const typeById = new Map(types.map((ty, i) => [ty.type_id, { ty, order: ty.sort_order ?? i }]));
-  const weightOrder = new Map(weights.map((w, i) => [w.weight_id, w.sort_order ?? i]));
+  const weightOrder = new Map(weights.map((w, i) => [w.weight_id, w.gram_value ?? w.sort_order ?? i]));
+  const grams = s => s.std_gram_weight ?? weightOrder.get(s.weight_id) ?? Infinity;
+  const lao = s => Number(!/^[\u0e80-\u0eff]/.test(nameOf(s)));
   const groups = new Map();
   for (const s of skus) {
     const known = s.type_id && typeById.has(s.type_id);
@@ -22,9 +24,9 @@ export function groupSkusByType(skus, types, weights) {
   for (const g of sorted) {
     g.items.sort(
       (a, b) =>
-        (weightOrder.get(a.weight_id) ?? 999) - (weightOrder.get(b.weight_id) ?? 999) ||
+        grams(a) - grams(b) ||
         (a.baht_weight ?? 0) - (b.baht_weight ?? 0) ||
-        nameOf(a).localeCompare(nameOf(b))
+        lao(a)-lao(b) || nameOf(a).localeCompare(nameOf(b),'lo',{numeric:true})
     );
   }
   return sorted;
@@ -46,9 +48,9 @@ export function toggleSelection(selected, skuId) {
 }
 
 // Sizes in the Lao units staff use (decided 2026-11-17, every label in Lao):
-//   ບາດ = 15.244 g, ສະຫຼຶງ = 1/4 ບາດ, ຫຸນ = 1/40 ບາດ (as in the SKU data:
+//   ບາດ = 15 g, ສະຫຼຶງ = 1/4 ບາດ, ຫຸນ = 1/40 ບາດ (as in the SKU data:
 //   "1 ຫຸນ" = 0.025 baht), ກລາມ for gram sizes, ກິໂລ from 1000 g up.
-export const GRAMS_PER_BAHT = 15.244;
+export const GRAMS_PER_BAHT = 15;
 const GRAMS_PER_HUN = GRAMS_PER_BAHT / 40;
 const round2 = (n) => String(Math.round(n * 100) / 100);
 const round3 = (n) => Math.round(n * 1000) / 1000;
@@ -143,6 +145,10 @@ export function setSizeLabels(weights) {
 }
 
 export function skuSizeLabel(sku) {
+  const label = sizeById.get(sku?.weight_id) || (/[\u0e80-\u0eff]/.test(sku?.weight_name) ? sku.weight_name : '');
+  if (label && sku.baht_weight > 0 && !/^[\d.]+\s*(ບາດ|baht)$/i.test(label)) return `${label} (${round3(sku.baht_weight)} ບາດ)`;
+  if (label) return label;
+  if (sku?.weight_id === null && sku?.std_gram_weight === null && !sku?.baht_weight && !sku.weight_name) return t('settings.noWeight');
   if (sku?.weight_id && sizeById.has(sku.weight_id)) return sizeById.get(sku.weight_id);
   for (const g of [sku?.std_gram_weight, sku?.gram_weight_each]) {
     const k = gramKey(g);

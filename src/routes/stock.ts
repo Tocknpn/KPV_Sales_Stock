@@ -602,8 +602,18 @@ r.get("/stock/desk/:deskId", async (c) => {
     date = requireDate(c.req.query("date"), today);
   }
   const store = snapshotStore(rawStore, await rawStore.stockReadSnapshot({ kind: "detail", deskId, date, today, staffId: c.get("user").accountId }));
-  return c.json(await deskDetail(c, store, c.get("user"), deskId, date));
+  const detail=await deskDetail(c, store, c.get("user"), deskId, date);
+  return c.json(publicDetail(detail));
 });
+
+function publicDetail(detail: Awaited<ReturnType<typeof deskDetail>>) {
+  return detail.stock_out_mode === 'company' ? { ...detail, rows: detail.rows.map(companyRow) } : detail;
+}
+
+function companyRow<T extends {retail_sale:number;wholesale:number;destock:number;destock_note?:string|null;stock_out_single:number}>(row:T){
+  const {retail_sale,wholesale,destock,destock_note,...data}=row;
+  return {...data,stock_out:row.stock_out_single};
+}
 
 // Opens a desk's day in the `opening` step and carries the previous day's stock
 // forward. Shared by the check-in route and moves (a destination case is checked in on demand).
@@ -687,17 +697,17 @@ r.post("/stock/desk/:deskId/checkin", async (c) => {
   if (body.draft === true) {
     const { existing } = await checkInPreview(store, user, desk, date, today);
     // Another device already confirmed this day: show the real one, not a draft.
-    if (existing) return c.json({ ok: true, alreadyCheckedIn: true, detail: await deskDetail(c, store, user, desk.desk_id, date) });
+    if (existing) return c.json({ ok: true, alreadyCheckedIn: true, detail: publicDetail(await deskDetail(c, store, user, desk.desk_id, date)) });
     // No day row was written; the detail of that date is the draft: the previous
     // day's rows with their closing as the opening. deskDetail reports the
     // status of the stored day (none -> not_started), so the draft is named here:
     // the screen must render it as the opening step, read-only.
     const preview = await deskDetail(c, store, user, desk.desk_id, date);
-    return c.json({ ok: true, draft: true, detail: { ...preview, status: "opening" } });
+    return c.json({ ok: true, draft: true, detail: { ...publicDetail(preview), status: "opening" } });
   }
   const result = await checkInDesk(store, user, desk, date, today);
   // The day as GET /stock/desk/:id returns it, so the screen opens without another trip.
-  const detail = await deskDetail(c, store, user, desk.desk_id, date);
+  const detail = publicDetail(await deskDetail(c, store, user, desk.desk_id, date));
   return c.json(result === "exists" ? { ok: true, alreadyCheckedIn: true, detail } : { ok: true, detail });
 });
 
@@ -738,6 +748,7 @@ r.post("/stock/desk/:deskId/entries", async (c) => {
   const day = await requireOpenDay(store, user, desk.desk_id, date, today);
   const mode = day.stock_out_mode ?? "dynamic";
   const offMode = (field: LedgerChangeField) =>
+    mode === "company" ? DYNAMIC_OUT_FIELDS.includes(field) && field !== "withdraw" :
     mode === "single" ? DYNAMIC_OUT_FIELDS.includes(field) : field === "stock_out_single";
   const allowed = stepFields(day.status, mode);
   let carried: Set<string> | undefined;
@@ -786,7 +797,7 @@ r.post("/stock/desk/:deskId/entries", async (c) => {
       rows.push(res.row);
     }
     await saveNote();
-    return c.json({ ok: true, rows });
+    return c.json({ ok: true, rows: mode==='company'?rows.map(companyRow):rows });
   }
 
   // The old last-write-wins `rows` body is gone: its partial upsert fires the
@@ -812,11 +823,11 @@ async function stockInRow(c: Ctx) {
   if (!stepFields(day.status, day.stock_out_mode ?? "dynamic").includes(field)) {
     throw new HttpError(409, `stock_in cannot be entered while the day is ${day.status}`, "FIELD_NOT_IN_STEP", { sku_id: skuId, field, status: day.status });
   }
-  return { store, user, body, date, desk, row, field };
+  return { store, user, body, date, desk, row, field, company: day.stock_out_mode === 'company' };
 }
 
 r.post("/stock/desk/:deskId/stock-in", async (c) => {
-  const { store, user, body, date, desk, row, field } = await stockInRow(c);
+  const { store, user, body, date, desk, row, field, company } = await stockInRow(c);
   const qty = parseQty(body.qty);
   if (qty === null || qty <= 0) throw new HttpError(400, "Stock In must be a whole number above 0", "BAD_QTY");
   const current = row[field] ?? 0;
@@ -824,11 +835,11 @@ r.post("/stock/desk/:deskId/stock-in", async (c) => {
   const result = await store.applyLedgerChanges({ ledger_date: date, desk_id: desk.desk_id, sku_id: row.sku_id }, [{ field, from: current, to: next }]);
   if (!result.ok) throw new HttpError(409, "This item was changed on another device", "ROW_CHANGED", { row: result.row });
   await audit(store, user, "stock_in.add", `${desk.desk_id}/${date}/${row.sku_id}`, { field, added: qty, from: current, to: next }, { branchId: desk.branch_id, deskId: desk.desk_id });
-  return c.json({ ok: true, row: result.row });
+  return c.json({ ok: true, row: company ? companyRow(result.row) : result.row });
 });
 
 r.patch("/stock/desk/:deskId/stock-in", async (c) => {
-  const { store, user, body, date, desk, row, field } = await stockInRow(c);
+  const { store, user, body, date, desk, row, field, company } = await stockInRow(c);
   const total = parseQty(body.total);
   const reason = String(body.reason ?? "").trim();
   if (total === null) throw new HttpError(400, "Stock In total must be a whole number, 0 or more", "BAD_QTY");
@@ -837,7 +848,7 @@ r.patch("/stock/desk/:deskId/stock-in", async (c) => {
   const result = await store.applyLedgerChanges({ ledger_date: date, desk_id: desk.desk_id, sku_id: row.sku_id }, [{ field, from: current, to: total }]);
   if (!result.ok) throw new HttpError(409, "This item was changed on another device", "ROW_CHANGED", { row: result.row });
   await audit(store, user, "stock_in.correct", `${desk.desk_id}/${date}/${row.sku_id}`, { field, reason, from: current, to: total }, { branchId: desk.branch_id, deskId: desk.desk_id });
-  return c.json({ ok: true, row: result.row });
+  return c.json({ ok: true, row: company ? companyRow(result.row) : result.row });
 });
 
 // A controlled correction for today's carried opening. It is deliberately a

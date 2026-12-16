@@ -42,7 +42,7 @@ export interface ExecutiveInput {
   ledger: LedgerRow[];
   // Pending + approved reorder proposals (with rows) of the recent past.
   proposals: DocumentRecord[];
-  config?: Pick<SystemConfig, "usd_to_lak_rate">;
+  config?: Pick<SystemConfig, "usd_to_lak_rate"> & Partial<Pick<SystemConfig,'stock_out_mode'>>;
   lakPerBaht: number;
   branchIds: string[];
 }
@@ -62,13 +62,13 @@ interface Flow {
   stockIn: number;
 }
 const emptyFlow = (): Flow => ({ sold: 0, retail: 0, wholesale: 0, withdraw: 0, returned: 0, stockIn: 0 });
-function addFlow(f: Flow, r: LedgerRow) {
-  f.sold += soldOf(r);
+function addFlow(f: Flow, r: LedgerRow, sold:number) {
+  f.sold += sold;
   f.retail += r.retail_sale;
   f.wholesale += r.wholesale;
   f.withdraw += r.withdraw ?? 0;
   f.returned += r.destock;
-  f.stockIn += r.stock_in;
+  f.stockIn += r.stock_in + (r.before_start_stock_in??0);
 }
 
 export function buildExecutive(input: ExecutiveInput) {
@@ -82,12 +82,15 @@ export function buildExecutive(input: ExecutiveInput) {
   const prevFrom = addDays(from, -periodDays);
   const value = (sku: MasterSku | undefined, qty: number) => valueLak(sku, qty, lakPerBaht);
   const typeKey = (sku: MasterSku) => sku.type_id ?? sku.category;
+  const company = input.config?.stock_out_mode === 'company';
+  const weightTotal = (v: number) => company ? Math.round(v * 1000) / 1000 : round2(v);
   const typeName = (key: string) => {
     const ty = typeById.get(key);
     return { name_en: ty?.name_en ?? key, name_lo: ty?.name_lo ?? null };
   };
   const skuFields = (sku: MasterSku) => ({
     sku_id: sku.sku_id,
+    weight_id: sku.weight_id,
     name_en: sku.name_en,
     name_lo: sku.name_lo,
     baht_weight: sku.baht_weight ?? null,
@@ -104,11 +107,12 @@ export function buildExecutive(input: ExecutiveInput) {
   for (let d = from; d <= today; d = addDays(d, 1)) daily.set(d, { sold: 0, soldLak: 0, stockIn: 0 });
   const total = { ...emptyFlow(), soldLak: 0, soldBaht: 0, stockInLak: 0, prevSold: 0, prevSoldLak: 0 };
   for (const r of ledger) {
+    const out = input.config?.stock_out_mode==='company' ? r.stock_out_single : soldOf(r);
     if (r.excluded || !inScope.has(r.branch_id)) continue;
     const sku = skuById.get(r.sku_id);
     if (!sku) continue;
     if (r.ledger_date >= prevFrom && r.ledger_date < from) {
-      const s = soldOf(r);
+      const s = out;
       prevSoldBySku.set(r.sku_id, (prevSoldBySku.get(r.sku_id) ?? 0) + s);
       total.prevSold += s;
       total.prevSoldLak += value(sku, s);
@@ -117,21 +121,21 @@ export function buildExecutive(input: ExecutiveInput) {
     if (r.ledger_date < from || r.ledger_date > today) continue;
     const key = `${r.branch_id}|${r.sku_id}`;
     const f = flowBySku.get(key) ?? emptyFlow();
-    addFlow(f, r);
+    addFlow(f, r, out);
     flowBySku.set(key, f);
     const df = flowByDesk.get(r.desk_id) ?? { ...emptyFlow(), soldLak: 0 };
-    addFlow(df, r);
-    df.soldLak += value(sku, soldOf(r));
+    addFlow(df, r, out);
+    df.soldLak += value(sku, out);
     flowByDesk.set(r.desk_id, df);
-    addFlow(total, r);
-    total.soldLak += value(sku, soldOf(r));
-    total.soldBaht += bahtOf(sku, soldOf(r));
-    total.stockInLak += value(sku, r.stock_in);
+    addFlow(total, r, out);
+    total.soldLak += value(sku, out);
+    total.soldBaht += bahtOf(sku, out);
+    total.stockInLak += value(sku, r.stock_in+(r.before_start_stock_in??0));
     const day = daily.get(r.ledger_date);
     if (day) {
-      day.sold += soldOf(r);
-      day.soldLak += value(sku, soldOf(r));
-      day.stockIn += r.stock_in;
+      day.sold += out;
+      day.soldLak += value(sku, out);
+      day.stockIn += r.stock_in+(r.before_start_stock_in??0);
     }
   }
 
@@ -154,8 +158,8 @@ export function buildExecutive(input: ExecutiveInput) {
       on_hand: st.onHand,
       inbound: st.inbound,
       position: st.position,
-      baht: round2(bahtOf(sku, st.position)),
-      gram: round2(gramOf(sku, st.position)),
+      baht: company ? bahtOf(sku, st.position) : round2(bahtOf(sku, st.position)),
+      gram: company ? gramOf(sku, st.position) : round2(gramOf(sku, st.position)),
       value_lak: round2(value(sku, st.position)),
       min_qty: min,
       min_source: st.min.source,
@@ -311,7 +315,7 @@ export function buildExecutive(input: ExecutiveInput) {
   const summarise = (g: ReturnType<typeof group> extends Map<string, infer V> ? V : never) => ({
     pcs: g.pcs,
     value_lak: round2(g.lak),
-    baht: round2(g.baht),
+    baht: weightTotal(g.baht),
     share_pct: lak > 0 ? r1((g.lak / lak) * 100) : 0,
     cover_days: g.daily > 0 ? r1(g.covered / g.daily) : null,
     critical: g.critical,
@@ -355,8 +359,8 @@ export function buildExecutive(input: ExecutiveInput) {
     price: { lakPerBaht },
     headline: {
       value_lak: round2(lak),
-      baht: round2(baht),
-      gram: round2(gram),
+      baht: weightTotal(baht),
+      gram: weightTotal(gram),
       pcs,
       on_hand: onHand,
       inbound,
@@ -373,7 +377,7 @@ export function buildExecutive(input: ExecutiveInput) {
     flow: {
       sold: total.sold,
       sold_lak: round2(total.soldLak),
-      sold_baht: round2(total.soldBaht),
+      sold_baht: weightTotal(total.soldBaht),
       retail: total.retail,
       wholesale: total.wholesale,
       withdraw: total.withdraw,

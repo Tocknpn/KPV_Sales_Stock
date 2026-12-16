@@ -4,12 +4,14 @@ import { state } from "../../state.js";
 import { fmtInt, fmtLaosStamp, escapeHtml, SHOW_VALUE } from "../../util.js";
 import { isAdmin, isManager, clearSession } from "../../session.js";
 import { renderSku } from "./sku.js";
+import { renderConverter } from './converter.js';
 import { go, pathFor, backTo } from "../../router.js";
 import { renderUsers } from "./users.js";
 import { renderAudit } from "./audit.js";
 import { profileCardHtml } from "./profile.js";
 
 const MENU = [
+  {id:'converter',labelKey:'settings.converter',render:renderConverter,adminOnly:true,icon:'<path d="M3 7h18l-5-5M21 17H3l5 5"/>'},
   { id: "sku", labelKey: "settings.menuSku", render: renderSku, icon: `<path stroke-linecap="round" stroke-linejoin="round" d="M3 8l9-4 9 4-9 4-9-4z"/><path stroke-linecap="round" stroke-linejoin="round" d="M3 8v9l9 4 9-4V8M12 12v9"/>` },
   { id: "users", labelKey: "settings.menuUsers", render: renderUsers, icon: `<circle cx="9" cy="8" r="3"/><path stroke-linecap="round" d="M3 20c1-3.5 3.3-5.5 6-5.5s5 2 6 5.5"/><circle cx="17.5" cy="9" r="2.3"/><path stroke-linecap="round" d="M15.8 14.3c2 .2 3.6 2 4.2 4.2"/>` },
   { id: "audit", labelKey: "audit.menu", render: renderAudit, icon: `<path stroke-linecap="round" stroke-linejoin="round" d="M8 4h8l3 3v13H5V4h3z"/><path stroke-linecap="round" d="M9 12h6M9 16h6M9 8h3"/>` },
@@ -17,7 +19,9 @@ const MENU = [
 
 // Hidden since 2026-11-17: Replenishment (now inside SKU setting), Stock-out
 // mode (fixed to the full layout) and Closed days (views kept, not listed).
-const visibleMenu = () => MENU.filter((m) => (!m.managerOnly || isManager(state.user)) && (!m.adminOnly || isAdmin(state.user)));
+const visibleMenu = () => MENU.filter((m) =>
+  (m.id !== 'converter' || state.meta?.config?.stock_out_mode === 'company') &&
+  (!m.managerOnly || isManager(state.user)) && (!m.adminOnly || isAdmin(state.user)));
 
 function setTopbar(title, subtitle, onBack) {
   document.getElementById("topbar-slot").innerHTML = onBack

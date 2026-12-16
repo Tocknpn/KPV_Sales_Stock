@@ -141,7 +141,7 @@ export async function mountDay(deskCard, date, hooks = {}, opts = {}) {
     shownDate: view && detail.date && detail.date !== date ? detail.date : null,
     readOnly: view || !isEntryStep(detail.status),
     // The mode the day was opened in (the company setting at that moment).
-    mode: detail.stock_out_mode === "single" ? "single" : "dynamic",
+    mode: detail.stock_out_mode ?? 'dynamic',
     tab: resumeTab ?? "stock",
     problems: new Map(),
     saveState: "",
@@ -224,7 +224,7 @@ export function showDayShell(deskCard, date, hooks = {}) {
 }
 
 function skeletonDay() {
-  const mode = state.meta.config?.stock_out_mode === "single" ? "single" : "dynamic";
+  const mode = state.meta.config?.stock_out_mode ?? 'dynamic';
   const cols = gridTemplate(mode);
   const minW = gridMinWidth(mode);
   const n = columnsFor(mode).length + 3;
@@ -274,7 +274,7 @@ function totals() {
     baht += closing * (r.baht_weight_each || 0);
     if (r.branch_status === "order_now" || r.branch_status === "late") low++;
   }
-  return { pcs, baht, low };
+  return { pcs, baht, low, grams: S.rows.reduce((n,r)=>n+closingOf(r)*(r.gram_weight_each||0),0) };
 }
 
 // The top bar; `statusHtml` is the status line under the title (a skeleton
@@ -319,9 +319,9 @@ function renderTopbar() {
 function refreshTotals() {
   const el = $("#day-totals");
   if (!el || !S) return;
-  const { pcs, baht, low } = totals();
+  const { pcs, baht, grams, low } = totals();
   el.innerHTML = `
-    <span class="min-w-0 truncate font-extrabold tabular-nums text-gray-900">${fmtInt(pcs)} pcs · ${fmtBaht(baht, 2)} Baht</span>
+    <span class="min-w-0 font-extrabold tabular-nums text-gray-900">${fmtBaht(baht, 3)} Baht · ${fmtBaht(grams,3)} g · ${fmtInt(pcs)} pcs</span>
     <span class="flex shrink-0 items-center gap-2 text-xs font-semibold">
       ${S.saveState ? `<span class="text-gray-600" role="status">${S.saveState === "saving" ? t("day.saving") : S.saveState === "offline" ? `<b class="text-danger">${t("day.offline")}</b>` : S.saveState === "error" ? `<b class="text-danger">${t("day.saveFailed")}</b>` : t("day.saved")}</span>` : ""}
       ${low ? `<span class="font-extrabold text-danger">■ ${tf("day.lowCount", { n: low })}</span>` : ""}
@@ -436,7 +436,7 @@ function renderNotices() {
 // SKUs added today (not carried from the previous day) sit in their own
 // section on top, so staff find them again at close among up to 50 rows.
 const NEW_KEY = "new";
-const sectionKeyOf = (r) => (r.added_today ? NEW_KEY : `t:${groupKeyOf(r)}`);
+const sectionKeyOf = (r) => (r.added_today && S?.mode !== 'company' ? NEW_KEY : `t:${groupKeyOf(r)}`);
 
 // Rows grouped by Type (Lao label, in the Types' order); sizes by grams.
 function groupRows() {
@@ -450,7 +450,7 @@ function groupRows() {
     order.set(key, Math.min(order.get(key) ?? Infinity, rank));
   }
   for (const list of groups.values()) {
-    list.sort((a, b) => (a.gram_weight_each ?? 0) - (b.gram_weight_each ?? 0) || skuName(a).localeCompare(skuName(b)));
+    if (S.mode !== 'company') list.sort((a, b) => (a.gram_weight_each ?? 0) - (b.gram_weight_each ?? 0) || skuName(a).localeCompare(skuName(b)));
   }
   return [...groups.entries()].sort(([a], [b]) => order.get(a) - order.get(b) || (a === "t:" ? "￿" : a).localeCompare(b === "t:" ? "￿" : b));
 }
@@ -464,7 +464,8 @@ export function groupMeta(list) {
     pcs += closing;
     baht += closing * (r.baht_weight_each || 0);
   }
-  return `${fmtInt(pcs)} pcs · ${fmtBaht(baht, 2)} Baht`;
+  const grams = list.reduce((n,r)=>n+closingOf(r)*(r.gram_weight_each||0),0);
+  return `${fmtInt(pcs)} pcs · ${fmtBaht(baht, 3)} Baht · ${fmtBaht(grams,3)} g`;
 }
 
 function rowView(r) {
@@ -503,6 +504,10 @@ function renderList() {
   // The header sits outside the sideways scroller so it can stick to the top
   // of the page, and follows the body's horizontal scroll.
   list.innerHTML = `
+    <label class="relative mb-2 block">
+      <svg aria-hidden="true" class="absolute left-3 top-3 h-5 w-5 text-gray-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg>
+      <input type="search" id="case-filter" class="input-filled min-h-[44px]" style="padding-left:2.5rem" aria-label="${t('settings.searchPlaceholder')}" placeholder="${t('settings.searchPlaceholder')}">
+    </label><div id="case-results" role="status" class="mb-1 text-xs text-gray-600"></div>
     <div class="card px-1.5 pb-2">
       <div id="grid-head-wrap" class="sticky -top-4 z-[2] -mx-1.5 overflow-hidden rounded-t-2xl border-b border-hairline bg-white px-1.5">
         <div class="grid items-end gap-1.5 px-1 pb-1.5 pt-2.5 text-center text-[11px] font-bold leading-tight text-gray-600" style="grid-template-columns:${cols};${width}">
@@ -514,6 +519,26 @@ function renderList() {
       </div>
     </div>`;
   const head = $("#grid-head-wrap");
+  const search = $('#case-filter');
+  const screen = S;
+  const lookup = new Map(screen.rows.map(r=>[r.sku_id,[r.sku_id,r.name_en,r.name_lo,r.type_label,r.weight_name,r.detail,r.baht_weight].join(' ').normalize().toLowerCase()]));
+  const filter = () => {
+    screen.query = search.value;
+    const q = search.value.normalize().trim().toLowerCase();
+    let matches = 0;
+    for (const section of list.querySelectorAll('section[data-group]')) {
+      const start = matches;
+      for (const el of section.querySelectorAll('[data-sku]')) {
+        el.hidden = !lookup.get(el.dataset.sku)?.includes(q);
+        if (!el.hidden) matches++;
+      }
+      section.hidden = start === matches;
+    }
+    $('#case-results').textContent = q ? `${matches} / ${screen.rows.length} SKU` : '';
+  };
+  search.value = screen.query || '';
+  search.addEventListener('input', filter);
+  filter();
   $("#grid-body").addEventListener("scroll", (e) => (head.scrollLeft = e.currentTarget.scrollLeft), { passive: true });
 }
 
@@ -781,7 +806,7 @@ function onInput(e) {
 function onKeyDown(e) {
   if (e.key !== "Enter" || !e.target.matches("[data-field]")) return;
   e.preventDefault();
-  const cells = [...document.querySelectorAll("#day-list [data-field]")];
+  const cells = [...document.querySelectorAll("#day-list [data-field]")].filter(el=>!el.closest('[hidden]'));
   const next = cells[cells.indexOf(e.target) + 1];
   if (next) next.focus();
   else e.target.blur();
@@ -1046,7 +1071,7 @@ async function finishStep(screen, kind) {
 export function dayTotals(rows) {
   const sum = (f) => rows.reduce((n, r) => n + (r[f] ?? 0), 0);
   return {
-    stock_in: sum("stock_in"),
+    stock_in: sum("stock_in") + sum('before_start_stock_in'),
     retail_sale: sum("retail_sale"),
     wholesale: sum("wholesale"),
     destock: sum("destock"),
@@ -1087,7 +1112,7 @@ const TOTAL_LABEL = {
 
 function openCloseSheet(screen) {
   const tot = dayTotals(screen.rows);
-  const outs = screen.mode === "single" ? ["stock_out_single"] : ["retail_sale", "wholesale", "destock", "withdraw"];
+  const outs = columnsFor(screen.mode).slice(1);
   const line = (label, n, cls) =>
     `<div class="flex justify-between gap-4 py-2"><dt class="text-gray-600">${label}</dt><dd class="font-extrabold tabular-nums ${cls}">${fmtInt(n)}</dd></div>`;
   const early = screen.date === state.meta.today && isBeforeStockCutoff();
@@ -1146,6 +1171,7 @@ async function submitClose(screen) {
 }
 
 function showProblems(problems) {
+  S.query = '';
   S.problems = problems;
   renderNotices();
   renderList();

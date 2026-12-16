@@ -343,7 +343,7 @@ function lastStamp(d) {
   return tf("stock.lastStamp", { name: d.lastActorName, time });
 }
 
-const fmtGram = (n) => Number(n ?? 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fmtGram = (n) => Number(n ?? 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 3 });
 
 // Two cards a row (one on very narrow phones). Weight in grams leads; Baht,
 // pieces (and the value in LAK while SHOW_VALUE) follow; the two step buttons share the bottom.
@@ -361,9 +361,9 @@ function renderCard(d) {
         <div class="min-w-0 flex-1 truncate text-sm font-extrabold leading-7 text-gray-900">${escapeHtml(d.display_name)}</div>
         ${statusIconHtml(stepStates.badge)}
       </div>
-      <div class="truncate text-[15px] font-extrabold tabular-nums text-gray-900">${fmtGram(d.totalGram)} <span class="text-xs font-bold text-gray-600">g</span></div>
+      <div class="text-[15px] font-extrabold tabular-nums text-gray-900">${fmtBaht(d.totalBaht,3)} Baht</div>
       <div class="flex min-w-0 items-center gap-1.5 overflow-hidden text-[11px] font-bold text-gray-700">
-        <span class="min-w-0 truncate tabular-nums">${fmtBaht(d.totalBaht)} Baht · ${fmtInt(d.totalPcs)} pcs</span>
+        <span class="min-w-0 tabular-nums">${fmtGram(d.totalGram)} g · ${fmtInt(d.totalPcs)} pcs</span>
         ${d.streak > 0 ? `<span class="inline-flex shrink-0 items-center gap-0.5 font-extrabold text-brand-700">${flameIcon()}${streak}<span class="sr-only"> ${t("stock.streakDays")}</span></span>` : ""}
         ${d.criticalCount > 0 ? `<span class="shrink-0 rounded-full bg-danger-bg px-1.5 font-extrabold text-danger" title="${escapeHtml(tf("replen.caseOrderCount", { n: d.criticalCount }))}">${t("replen.orderShort")} ${d.criticalCount}<span class="sr-only"> ${t("stock.criticalShort")}</span></span>` : ""}
       </div>

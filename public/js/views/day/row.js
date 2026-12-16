@@ -15,7 +15,7 @@ import { skuSizeLabel, skuLabel } from "../../sku-groups.js";
 
 // Same formula as the database's generated closing_qty.
 export const stockOutOf = (r) =>
-  r.retail_sale + r.wholesale + r.destock + (r.withdraw ?? 0) + (r.stock_out_single ?? 0);
+  (r.retail_sale??0) + (r.wholesale??0) + (r.destock??0) + (r.withdraw ?? 0) + (r.stock_out_single ?? 0);
 export const closingOf = (r) =>
   r.opening_qty + (r.before_start_stock_in ?? 0) + r.stock_in + r.transfer_in - r.transfer_out - r.move - stockOutOf(r) + (r.move_qty ?? 0);
 // Old moves/transfers still on a row (past days): the server's legacy_move.
@@ -35,6 +35,7 @@ export function groupKeyOf(r) {
 
 /** The quantity columns between Opening and Closing for a stock-out mode, in screen order. */
 export function columnsFor(mode) {
+  if (mode === 'company') return ['stock_in','stock_out_single','withdraw'];
   return mode === "single"
     ? ["stock_in", "stock_out_single"]
     : ["stock_in", "retail_sale", "wholesale", "destock", "withdraw"];
@@ -66,12 +67,13 @@ const OUT_FIELDS = new Set(["stock_out_single", "retail_sale", "wholesale", "des
 // Name column + Opening + quantity columns + Closing. Single mode fits a phone;
 // dynamic mode has a minimum width and scrolls sideways with the name pinned.
 export function gridTemplate(mode) {
+  if (mode === 'company') return 'minmax(86px,2fr) minmax(36px,1fr) repeat(3,minmax(44px,1fr)) minmax(40px,1fr)';
   const n = columnsFor(mode).length + 2;
   return mode === "single"
     ? `minmax(0,1.7fr) repeat(${n},minmax(0,1fr))`
     : `minmax(92px,1.6fr) repeat(${n},minmax(50px,1fr))`;
 }
-export const gridMinWidth = (mode) => (mode === "single" ? 0 : 520);
+export const gridMinWidth = (mode) => mode === 'company' ? 332 : (mode === "single" ? 0 : 520);
 
 const BOX = "flex min-h-[52px] min-w-0 flex-col items-center justify-center rounded-xl border border-gray-200 bg-gray-100";
 const NUM = "w-full min-w-0 bg-transparent text-center text-lg font-extrabold tabular-nums leading-tight outline-none";
@@ -169,7 +171,7 @@ export function renderRow(r, view) {
         <span class="line-clamp-2 break-words text-[13px] font-extrabold leading-tight text-gray-900">${escapeHtml(skuName(r))}</span>
         <span class="flex min-w-0 items-center gap-1 text-[10px] leading-tight text-gray-600">${
           r.added_today ? `<span class="shrink-0 rounded-full bg-brand-600 px-1.5 font-extrabold leading-4 text-white">${t("day.newBadge")}</span>` : ""
-        }<span class="min-w-0 truncate">${escapeHtml(sub || r.sku_id)}</span></span>
+        }<span class="min-w-0 break-words text-xs">${escapeHtml(sub || r.sku_id)}</span></span>
         ${detailLine(r)}
         ${orderChipHtml(r)}
       </div>

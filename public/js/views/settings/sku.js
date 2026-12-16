@@ -206,16 +206,17 @@ const sizesUsing = (unit, weights) => weights.filter((w) => partsOfSize(w).some(
 
 function unitRow(u, weights) {
   const used = sizesUsing(u.unit, weights).length;
+  const managed = state.meta?.config?.stock_out_mode === 'company' && ['ບາດ','ສະຫຼຶງ','ຫຸນ'].includes(u.unit);
   return `
     <div class="flex items-center gap-2.5 px-4 py-3">
-      <button data-edit-unit="${escapeHtml(u.unit)}" class="flex min-w-0 flex-1 items-center gap-3 text-left">
+      <button ${managed?'disabled':''} data-edit-unit="${escapeHtml(u.unit)}" class="flex min-w-0 flex-1 items-center gap-3 text-left">
         <span lang="lo" class="lao min-w-0 flex-1 truncate text-sm font-bold text-gray-900">${escapeHtml(u.unit)}</span>
         <span class="shrink-0 text-right">
           <span class="block text-xs font-bold tabular-nums text-gray-900">${num(u.gram_value)} ${t("settings.gramShort")}</span>
           <span class="block text-[10px] text-gray-500">${u.active ? escapeHtml(tf("settings.unitUsedBy", { n: used })) : t("settings.inactiveLabel")}</span>
         </span>
       </button>
-      ${canEdit() ? toggleSwitch(u.active, `data-toggle-unit="${escapeHtml(u.unit)}" aria-label="${escapeHtml(u.unit)}"`) : ""}
+      ${canEdit() && !managed ? toggleSwitch(u.active, `data-toggle-unit="${escapeHtml(u.unit)}" aria-label="${escapeHtml(u.unit)}"`) : ""}
     </div>`;
 }
 
@@ -660,7 +661,8 @@ function openSkuForm(existing, activeTypes, activeWeights, allTypes, allWeights,
     <p class="mt-1 text-[11px] text-gray-500">${t("settings.skuNameHint")}</p>
     <label for="new-sku-detail" class="mb-1.5 mt-3 block text-xs font-bold text-gray-600">${t("settings.skuDetailLabel")}</label>
     <input id="new-sku-detail" type="text" maxlength="200" lang="lo" ${lock} value="${existing?.detail ? escapeHtml(existing.detail) : ""}" placeholder="${escapeHtml(t("settings.skuDetailPlaceholder"))}" class="input-filled lao" />
-    <div class="mt-3">${sizeBuilderHtml("new-sku")}</div>
+    ${canEditCatalogue() ? `<label class="flex min-h-[44px] items-center gap-2"><input id="sku-no-weight" type="checkbox" ${existing && !existing.weight_id && !existing.std_gram_weight ? 'checked':''}>${t('settings.noWeight')}</label>` : ''}
+    <div id="sku-size-wrap" class="mt-3">${sizeBuilderHtml("new-sku")}</div>
     <label for="new-sku-type" class="mb-1.5 mt-3 block text-xs font-bold text-gray-600">${t("settings.skuTypeLabel")}</label>
     <select id="new-sku-type" lang="lo" ${lock} class="input-filled">
       ${typeOptions.map((ty) => `<option value="${ty.type_id}" ${existing?.type_id === ty.type_id ? "selected" : ""}>${escapeHtml(typeLabel(ty))}</option>`).join("")}
@@ -682,6 +684,10 @@ function openSkuForm(existing, activeTypes, activeWeights, allTypes, allWeights,
         const nameEl = sheetBody.querySelector("#new-sku-name");
         const size = mountSizeBuilder(sheetBody, "new-sku", skuUnits, { start: startParts, disabled: catalogueLocked, nameOf: () => nameEl.value });
         nameEl.addEventListener("input", size.refresh);
+        const none = sheetBody.querySelector('#sku-no-weight');
+        const toggleSize = () => { sheetBody.querySelector('#sku-size-wrap').hidden = !!none?.checked; };
+        none?.addEventListener('change',toggleSize);
+        toggleSize();
         typeSel.addEventListener("change", () => {
           const ph = placeholdersFor(typeSel.value);
           sheetBody.querySelector("#new-sku-min").placeholder = ph.min;
@@ -694,15 +700,15 @@ function openSkuForm(existing, activeTypes, activeWeights, allTypes, allWeights,
           const lead = readNumber(sheetBody.querySelector("#new-sku-lead"));
           if (min === undefined || lead === undefined) return toast(t("err.BAD_RULE"), "error");
           const planPart = { min_qty: min, lead_time_days: lead, ...branchTarget(sheetBody, "new-sku") };
-          const parts = catalogueLocked ? null : size.read();
-          if (!catalogueLocked && !parts) return;
+          const parts = catalogueLocked || none?.checked ? null : size.read();
+          if (!catalogueLocked && !none?.checked && !parts) return;
           const payload = catalogueLocked
             ? planPart
             : {
                 name,
                 detail: sheetBody.querySelector("#new-sku-detail").value.trim(),
                 type_id: typeSel.value,
-                size: parts,
+                ...(none?.checked ? {noWeight:true} : {size:parts}),
                 ...planPart,
                 ...(existing && sheetBody.querySelector("#new-sku-active") ? { active: sheetBody.querySelector("#new-sku-active").checked } : {}),
               };

@@ -10,7 +10,7 @@ export function stripWeight(name: string): string {
   return base || trimmed;
 }
 
-const GRAMS_PER_BAHT = 15.244;
+const GRAMS_PER_BAHT = 15;
 const GRAMS_PER_HUN = GRAMS_PER_BAHT / 40;
 const round2 = (n: number) => String(Math.round(n * 100) / 100);
 

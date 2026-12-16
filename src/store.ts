@@ -214,6 +214,7 @@ export interface RuleInput extends RuleTarget {
 }
 
 export interface Store {
+  conversion?(args:Record<string,unknown>):Promise<Record<string,unknown>>;
   stockReadSnapshot(input: StockReadInput): Promise<StockReadSnapshot>;
   branches(): Promise<Branch[]>;
   desks(): Promise<Desk[]>;
@@ -1518,6 +1519,9 @@ class SupabaseStore implements Store {
 
   private async rpc<T>(fn: string, args: Record<string, unknown>): Promise<T> {
     return this.rest<T>(`rpc/${fn}`, { method: "POST", body: JSON.stringify(args) });
+  }
+  async conversion(args:Record<string,unknown>) {
+    return this.rpc<Record<string,unknown>>('kpv_conversion',args);
   }
 
   private async patchOne<T>(path: string, patch: unknown): Promise<T | null> {

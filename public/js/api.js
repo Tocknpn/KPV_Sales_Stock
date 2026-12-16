@@ -111,6 +111,7 @@ export const api = {
   createSkuWeight: (payload) => post(`/sku-weights`, payload),
   updateSkuWeight: (weightId, payload) => patch(`/sku-weights/${encodeURIComponent(weightId)}`, payload),
   skuUnits: () => request(`/sku-units`),
+  conversion: payload => post('/settings/conversion',payload),
   createSkuUnit: (payload) => post(`/sku-units`, payload),
   updateSkuUnit: (unit, payload) => patch(`/sku-units/${encodeURIComponent(unit)}`, payload),
 

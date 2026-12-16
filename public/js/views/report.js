@@ -202,12 +202,14 @@ async function renderGrid(root) {
 // A KPI's headline: LAK while values are shown, else Baht (decided 2026-11-27).
 const kpiMain = (b, sign = 0) => {
   if (SHOW_VALUE) return sign > 0 ? fmtLakSigned(b.lak) : sign < 0 ? fmtLakSigned(-b.lak) : fmtLak(b.lak);
-  const n = fmtBaht(b.baht ?? 0, 2);
+  const n = fmtBaht(b.baht ?? 0, 3);
   return `${sign > 0 ? "+" : sign < 0 ? "-" : ""}${n} Baht`;
 };
 
 function render(root, data) {
   const { kpi, items, ledgerRows, audit } = data;
+  const breakdown = kpi.retail ? [["grid.retail", kpi.retail], ["grid.wholesale", kpi.wholesale], ["grid.destock", kpi.returned]] : [];
+  breakdown.push(["grid.withdraw", kpi.withdrawn]);
   const byDeskSku = new Map(items.map((it) => [it.key, it]));
   const avgOf = (r) => byDeskSku.get(`${r.desk_id}__${r.sku_id}`);
 
@@ -235,7 +237,7 @@ function render(root, data) {
       </div>
     </div>
     <div class="mt-2.5 grid grid-cols-2 gap-2.5">
-      ${[["grid.retail", kpi.retail], ["grid.wholesale", kpi.wholesale], ["grid.destock", kpi.returned], ["grid.withdraw", kpi.withdrawn]]
+      ${breakdown
         .map(
           ([key, b]) => `<div class="card flex items-center justify-between gap-2 px-3 py-2">
         <span class="truncate text-[11px] font-bold text-gray-600">${t(key)}</span>
@@ -313,6 +315,7 @@ function render(root, data) {
             <th class="px-3 py-2 text-right font-semibold">${t("stock.colOpen")}</th>
             <th class="px-3 py-2 text-right font-semibold">${t("stock.colIn")}</th>
             <th class="px-3 py-2 text-right font-semibold">${t("report.outShort")}</th>
+            <th class="px-3 py-2 text-right font-semibold">${t('grid.withdraw')}</th>
             <th class="px-3 py-2 text-right font-semibold">${t("stock.colClose")}</th>
             <th class="px-3 py-2 text-right font-semibold">${t("stock.colCounted")}</th>
             <th class="px-3 py-2 text-right font-semibold">${t("replen.min")}</th>
@@ -329,8 +332,9 @@ function render(root, data) {
               <td class="px-3 py-2 text-gray-500">${r.desk_id}</td>
               <td class="px-3 py-2 font-semibold text-gray-800">${escapeHtml(skuLabel(r))}</td>
               <td class="px-3 py-2 text-right text-gray-500">${r.opening_qty}</td>
-              <td class="px-3 py-2 text-right text-success">+${r.stock_in + r.transfer_in + Math.max(r.move_qty ?? 0, 0)}</td>
-              <td class="px-3 py-2 text-right text-warning">-${(r.stock_out ?? r.retail_sale + r.wholesale + r.destock) + r.transfer_out + r.move + Math.max(-(r.move_qty ?? 0), 0)}</td>
+              <td class="px-3 py-2 text-right text-success">+${r.stock_in + (r.before_start_stock_in??0) + r.transfer_in + Math.max(r.move_qty ?? 0, 0)}</td>
+              <td class="px-3 py-2 text-right text-warning">-${r.stock_out_single + (r.retail_sale??0) + (r.wholesale??0) + (r.destock??0) + r.transfer_out + r.move + Math.max(-(r.move_qty ?? 0), 0)}</td>
+              <td class="px-3 py-2 text-right text-warning">-${r.withdraw??0}</td>
               <td class="px-3 py-2 text-right font-bold text-gray-900">${r.closing_qty}</td>
               <td class="px-3 py-2 text-right ${r.counted_qty != null && r.counted_qty !== r.closing_qty ? "font-bold text-danger" : "text-gray-500"}">${r.counted_qty ?? "—"}</td>
               <td class="px-3 py-2 text-right text-gray-500">${v?.min_qty ?? "—"}</td>

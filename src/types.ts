@@ -144,7 +144,7 @@ export interface DeskDay {
 }
 
 // 'dynamic': staff enter retail / wholesale / destock. 'single': one total.
-export type StockOutMode = "dynamic" | "single";
+export type StockOutMode = "dynamic" | "single" | "company";
 
 export interface LedgerRow {
   id: string;
