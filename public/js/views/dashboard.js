@@ -287,16 +287,20 @@ function fastHtml(d) {
       : tf("exec.flowDown", { pct: Math.abs(f.change_pct), days });
   const top = d.stockOut.slice(0, state.exec.top);
   const max = Math.max(1, ...top.map((x) => x.sold));
-  const split = [
+  const company = f.retail === undefined;
+  const split = company ? [
     ["grid.in", f.stock_in],
     ["grid.out", f.sold],
     ["grid.withdraw", f.withdraw],
+  ] : [
+    ["grid.retail", f.retail], ["grid.wholesale", f.wholesale],
+    ["grid.withdraw", f.withdraw], ["grid.destock", f.returned],
   ];
   return `
   <section>
     ${sectionHead(t("exec.q.fast"), segmented("top", [["5", t("exec.top5")], ["10", t("exec.top10")]], String(state.exec.top)))}
     ${
-      f.sold === 0 && !f.withdraw && !f.stock_in
+      f.sold === 0 && (company ? !f.withdraw && !f.stock_in : !f.returned)
         ? `<p class="text-sm font-medium text-gray-700">${t("exec.noOut")}</p>`
         : `<p class="text-sm font-medium text-gray-700">${tf("exec.flowLead", { pcs: n(fmtInt(f.sold)), days, value: n(esc(money(f.sold_lak, f.sold_baht))) })}</p>
     <p class="mt-0.5 text-xs font-semibold ${f.change_pct == null ? "text-gray-500" : f.change_pct >= 0 ? "text-success" : "text-warning"}">${esc(change.replace("{days}", days))}</p>
@@ -306,7 +310,7 @@ function fastHtml(d) {
         d.daily.map((x) => ({ label: shortDate(x.date), value: SHOW_VALUE ? x.sold_lak : x.sold, tip: esc(`${shortDate(x.date)}: ${SHOW_VALUE ? `${fmtLak(x.sold_lak)}, ` : ""}${fmtInt(x.sold)} pcs`) })),
         { avgLabel: esc(tf("exec.avgPerDay", { value: SHOW_VALUE ? fmtLak(f.sold_lak / days) : `${fmtInt(f.sold / days)} pcs` })) }
       )}</div>
-      <div class="mt-3 grid grid-cols-3 gap-2 border-t border-hairline pt-3">
+      <div class="mt-3 grid ${company ? 'grid-cols-3' : 'grid-cols-4'} gap-2 border-t border-hairline pt-3">
         ${split.map(([k, v]) => `<div><div class="text-sm font-extrabold text-gray-900 tnum">${fmtInt(v)}</div><div class="truncate text-[10px] font-semibold text-gray-500">${t(k)}</div></div>`).join("")}
       </div>
     </div>

@@ -531,6 +531,7 @@ r.post('/settings/conversion',requireAdmin,async c=>{
   if(!Number.isFinite(g)||g<=0||!Number.isInteger(s)||!Number.isInteger(h)||s<1||h<1) throw new HttpError(400,'Invalid conversion','BAD_UNIT');
   if(confirmation!=null && (confirmation!=='UPDATE WEIGHT CONVERSION'||!version)) throw new HttpError(400,'Preview and confirm first','CONFIRMATION_REQUIRED');
   if(!store.conversion) throw new HttpError(409,'Conversion changes require Supabase','LIVE_REQUIRED');
+  if ((await fresh(store).config()).stock_out_mode !== 'company') throw new HttpError(409,'Company ledger is not active','COMPANY_INACTIVE');
   return c.json(await store.conversion({p_g:g,p_s:s,p_h:h,p_version:version??null,p_confirmation:confirmation??null}));
 });
 

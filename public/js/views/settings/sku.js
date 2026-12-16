@@ -206,7 +206,7 @@ const sizesUsing = (unit, weights) => weights.filter((w) => partsOfSize(w).some(
 
 function unitRow(u, weights) {
   const used = sizesUsing(u.unit, weights).length;
-  const managed = ['ບາດ','ສະຫຼຶງ','ຫຸນ'].includes(u.unit);
+  const managed = state.meta?.config?.stock_out_mode === 'company' && ['ບາດ','ສະຫຼຶງ','ຫຸນ'].includes(u.unit);
   return `
     <div class="flex items-center gap-2.5 px-4 py-3">
       <button ${managed?'disabled':''} data-edit-unit="${escapeHtml(u.unit)}" class="flex min-w-0 flex-1 items-center gap-3 text-left">

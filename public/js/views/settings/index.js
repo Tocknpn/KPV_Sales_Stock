@@ -19,7 +19,9 @@ const MENU = [
 
 // Hidden since 2026-11-17: Replenishment (now inside SKU setting), Stock-out
 // mode (fixed to the full layout) and Closed days (views kept, not listed).
-const visibleMenu = () => MENU.filter((m) => (!m.managerOnly || isManager(state.user)) && (!m.adminOnly || isAdmin(state.user)));
+const visibleMenu = () => MENU.filter((m) =>
+  (m.id !== 'converter' || state.meta?.config?.stock_out_mode === 'company') &&
+  (!m.managerOnly || isManager(state.user)) && (!m.adminOnly || isAdmin(state.user)));
 
 function setTopbar(title, subtitle, onBack) {
   document.getElementById("topbar-slot").innerHTML = onBack
