@@ -77,7 +77,7 @@ export function mountSizeBuilder(root, prefix, units, { start = [], disabled = f
   const summary = () => {
     const filled = rows.filter((r) => r.unit && Number(r.qty) > 0);
     const grams = filled.reduce((sum, r) => sum + Number(r.qty) * gramsOf(r.unit), 0);
-    $(`#${prefix}-size-grams`).textContent = grams > 0 ? `= ${num(grams)} ${t("settings.gramShort")}` : "";
+    $(`#${prefix}-size-grams`).textContent = grams > 0 ? `= ${num(grams/(gramsOf('ບາດ')||15))} ບາດ · ${num(grams)} ${t("settings.gramShort")}` : "";
     const label = partsLabel(filled.map((r) => ({ unit: r.unit, qty: Number(r.qty) })), offered);
     const preview = $(`#${prefix}-size-preview`);
     const text = [nameOf().trim(), label].filter(Boolean).join(" ");

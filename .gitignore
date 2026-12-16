@@ -7,3 +7,5 @@ public/css/app.css
 public/dist/
 *.log
 .DS_Store
+/ລາຍການຄຳ update *-12-2026.xlsx
+/kpv-dec16-*.csv

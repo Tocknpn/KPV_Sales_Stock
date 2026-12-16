@@ -13,6 +13,13 @@ import type { Desk, DeskDay, DocumentRecord, SessionUser } from "../types";
 
 const r = newRouter();
 
+// Legacy buckets stay internal so old day records can still be read before cutover.
+function companyResponse<T>(payload:T,company:boolean):T {
+  if (!company) return payload;
+  const legacy=new Set(['retail','wholesale','returned','retail_sale','destock','destock_note']);
+  return JSON.parse(JSON.stringify(payload,(k,v)=>legacy.has(k)?undefined:v));
+}
+
 // A deskId filter is only honoured for a desk the user may see.
 function scopeDesk(user: SessionUser, desks: Desk[], deskId: string | undefined) {
   if (!deskId) return undefined;
@@ -94,7 +101,7 @@ r.get("/executive", async (c) => {
     liveProposals(store, branchId, addDays(today, -PROPOSAL_LOOKBACK_DAYS)),
   ]);
   const gold = resolveGoldPrice(goldRow, config, today);
-  return c.json({
+  return c.json(companyResponse({
     ...buildExecutive({
       today,
       periodDays,
@@ -112,7 +119,7 @@ r.get("/executive", async (c) => {
       branchIds,
     }),
     priceStale: gold.stale,
-  });
+  },config.stock_out_mode==='company'));
 });
 
 // Long enough to cover any lead time + warning margin a branch sets.
@@ -149,7 +156,23 @@ r.get("/report", async (c) => {
   const gold = resolveGoldPrice(goldRow, config, today);
   const lakPerBaht = priceOn(to < today ? to : today, goldHistory, gold.lakPerBaht);
   const statuses = await loadBranchStatuses(store, [...new Set(rows.map((r) => r.branch_id))], today);
-  return c.json({ period, ...buildReport(rows, days, skus, { q: c.req.query("q") || undefined }, config, lakPerBaht, statuses) });
+  const company=config.stock_out_mode==='company';
+  const report=buildReport(rows, days, skus, { q: c.req.query("q") || undefined }, config, lakPerBaht, statuses);
+  if(company){
+    const rank=new Map((await store.skuTypes()).map(t=>[t.name_en,t.sort_order]));
+    const lookup=new Map(skus.map(s=>[s.sku_id,s]));
+    const compare=(a:{sku_id:string},b:{sku_id:string})=>{
+      const x=lookup.get(a.sku_id), y=lookup.get(b.sku_id);
+      if(!x||!y)return a.sku_id.localeCompare(b.sku_id);
+      const name=x.name_lo||x.name_en, other=y.name_lo||y.name_en;
+      const lao=(v:string)=>Number(!/^[\u0e80-\u0eff]/.test(v));
+      return (rank.get(x.category)??999)-(rank.get(y.category)??999)||(x.std_gram_weight??Infinity)-(y.std_gram_weight??Infinity)||lao(name)-lao(other)||name.localeCompare(other,'lo',{numeric:true});
+    };
+    report.items.sort(compare);
+    report.ledgerRows.sort((a,b)=>b.ledger_date.localeCompare(a.ledger_date)||a.desk_id.localeCompare(b.desk_id)||compare(a,b));
+    for(const row of report.ledgerRows) row.stock_out=row.stock_out_single;
+  }
+  return c.json(companyResponse({period,...report},company));
 });
 
 // Month grid of issues: one row per active case of a branch, one cell per day.

@@ -16,7 +16,7 @@
 //     ellipsis and the full text kept in `title`; numbers never wrap
 //   - the summary is a <tfoot> block that breaks only when it truly does not fit
 type PrintedRow = { sku_id: string; name_en: string; name_lo: string | null; weight_name: string | null; type_label?: string; type_order?: number | ""; closing_baht?: number; opening_qty: number; before_start_stock_in?: number; stock_in: number; retail_sale: number; wholesale: number; destock: number; withdraw: number; stock_out_single?: number; closing_qty: number };
-export type DailyStockPrint = { display_name: string; date: string; branch_name: string; status: string; lastActorName: string | null; stock_out_mode: "dynamic" | "single"; rows: PrintedRow[]; totals: { pcs: number; baht: number; gram: number }; lang?: "lo" | "en" };
+export type DailyStockPrint = { display_name: string; date: string; branch_name: string; status: string; lastActorName: string | null; stock_out_mode: "dynamic" | "single" | "company"; rows: (PrintedRow & {closing_gram?:number; baht_weight?:number|null; detail?:string|null})[]; totals: { pcs: number; baht: number; gram: number }; lang?: "lo" | "en" };
 
 export type Labels = {
   title: string; case: string; date: string; branch: string; status: string; staff: string; sku: string; opening: string;
@@ -50,28 +50,30 @@ const productOnly = (name: string) => {
 export function renderDailyStockPrint(detail: DailyStockPrint): string {
   const lo = detail.lang === "lo";
   const L = LABELS[lo ? "lo" : "en"];
-  const dynamic = detail.stock_out_mode !== "single";
-  const headings = dynamic
+  const company = detail.stock_out_mode === 'company';
+  const dynamic = detail.stock_out_mode === 'dynamic';
+  const headings = company ? `<th class="out">${lo?'ອອກ':L.single}</th><th class="out">${L.withdraw}</th>` : dynamic
     ? `<th class="out">${L.retail}</th><th class="out">${L.wholesale}</th><th class="out">${L.returned}</th><th class="out">${L.withdraw}</th>`
     : `<th class="out">${L.single}</th>`;
-  const columns = dynamic ? 7 : 4; // SKU + Opening + movements + Closing
+  const columns = company ? 5 : dynamic ? 7 : 4;
   // Single mode stacks "Stock out" and "Closing" in the same wide last column,
   // so it uses 3 <col>s where dynamic mode uses 8 — each sums to 283 mm.
-  const colgroup = dynamic
+  const colgroup = company ? `<colgroup><col style="width:103mm"><col span="5" style="width:36mm"></colgroup>` : dynamic
     ? `<colgroup><col class="c-sku"><col class="c-num"><col class="c-num"><col class="c-num"><col class="c-num"><col class="c-num"><col class="c-num"><col class="c-close"></colgroup>`
     : `<colgroup><col class="c-sku"><col class="c-num"><col class="c-num"><col class="c-close"></colgroup>`;
 
-  const rowHtml = (row: PrintedRow) => {
+  const rowHtml = (row: DailyStockPrint['rows'][number]) => {
     const stockIn = (row.before_start_stock_in ?? 0) + row.stock_in;
-    const movement = dynamic
+    const movement = company ? cell('out',row.stock_out_single)+cell('out',row.withdraw) : dynamic
       ? `${cell("out", row.retail_sale)}${cell("out", row.wholesale)}${cell("out", row.destock)}${cell("out", row.withdraw)}`
       : cell("out", row.stock_out_single);
     const full = row.name_lo || row.name_en || row.sku_id;
-    const size = row.weight_name || row.sku_id;
+    const helper = row.weight_name && !/^[\d.]+\s*(ບາດ|baht)$/i.test(row.weight_name) && row.baht_weight ? ` (${qty(row.baht_weight)} ບາດ)` : '';
+    const size = company ? [(row.weight_name || (lo?'ບໍ່ມີນ້ຳໜັກ':'No weight'))+helper,row.detail].filter(Boolean).join(' · ') : row.weight_name || row.sku_id;
     return `<tr><td class="sku"><span class="sku-name" title="${escape(full)}">${escape(productOnly(full))}</span><span class="sku-size" title="${escape(size)}">${escape(size)}</span></td>${cell("opening", row.opening_qty)}${cell("stock-in", stockIn)}${movement}${cell("closing", row.closing_qty)}</tr>`;
   };
 
-  const grouped = new Map<string, PrintedRow[]>();
+  const grouped = new Map<string, DailyStockPrint['rows']>();
   for (const row of detail.rows) {
     const key = row.type_label || (lo ? "ອື່ນໆ" : "Other");
     if (!grouped.has(key)) grouped.set(key, []);
@@ -81,12 +83,13 @@ export function renderDailyStockPrint(detail: DailyStockPrint): string {
     .map(([label, items]) => {
       const pcs = items.reduce((total, row) => total + row.closing_qty, 0);
       const baht = items.reduce((total, row) => total + Number(row.closing_baht ?? 0), 0);
-      return `<tr class="print-group"><td colspan="${columns + 1}"><strong>${escape(label)}</strong><span>${qty(pcs)} ${L.groupPieces} · ${qty(baht)} Baht</span></td></tr>${items.map(rowHtml).join("")}`;
+      const grams = items.reduce((s,r)=>s+(r.closing_gram??0),0);
+      return `<tr class="print-group"><td colspan="${columns + 1}"><strong>${escape(label)}</strong><span>${qty(pcs)} ${L.groupPieces} · ${qty(baht)} Baht${company?` · ${qty(grams)} g`:''}</span></td></tr>${items.map(rowHtml).join("")}`;
     })
     .join("");
 
   const sum = (field: keyof PrintedRow) => detail.rows.reduce((total, row) => total + Number(row[field] ?? 0), 0);
-  const movements: [string, number][] = dynamic
+  const movements: [string, number][] = company ? [[L.opening,sum('opening_qty')],[L.stockIn,sum('stock_in')+sum('before_start_stock_in')],[lo?'ອອກ':L.single,sum('stock_out_single')],[L.withdraw,sum('withdraw')]] : dynamic
     ? [[L.opening, sum("opening_qty")], [L.stockIn, sum("stock_in") + sum("before_start_stock_in")], [L.retail, sum("retail_sale")], [L.wholesale, sum("wholesale")], [L.returned, sum("destock")], [L.withdraw, sum("withdraw")]]
     : [[L.opening, sum("opening_qty")], [L.stockIn, sum("stock_in") + sum("before_start_stock_in")], [L.single, sum("stock_out_single")]];
   const summary: [string, number][] = [[L.totalSkus, detail.rows.length], ...movements, [L.pieces, detail.totals.pcs], [L.grams, detail.totals.gram], [L.baht, detail.totals.baht]];

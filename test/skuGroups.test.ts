@@ -99,7 +99,7 @@ describe("skuSizeLabel (Lao units)", () => {
   });
   it("an uneven baht weight falls back to grams, from the stored grams first", () => {
     expect(skuSizeLabel(w({ baht_weight: 5.5047, std_gram_weight: 82.57 }))).toBe("82.57 ກລາມ");
-    expect(skuSizeLabel(w({ baht_weight: 0.31 }))).toBe("4.73 ກລາມ");
+    expect(skuSizeLabel(w({ baht_weight: 0.31 }))).toBe("4.65 ກລາມ");
   });
   it("reads the baht from the weight name when baht_weight is missing", () => {
     expect(skuSizeLabel(w({ weight_name: "0.5 Baht", baht_weight: undefined }))).toBe("2 ສະຫຼຶງ");
@@ -111,12 +111,12 @@ describe("skuSizeLabel (Lao units)", () => {
 
 describe("weightLabel / splitWeight / gramsOf (Weight form)", () => {
   it("labels the seeded sizes in Lao", () => {
-    expect(weightLabel(3.811)).toBe("1 ສະຫຼຶງ");
-    expect(weightLabel(7.622)).toBe("2 ສະຫຼຶງ");
-    expect(weightLabel(15.244)).toBe("1 ບາດ");
-    expect(weightLabel(30.488)).toBe("2 ບາດ");
+    expect(weightLabel(3.75)).toBe("1 ສະຫຼຶງ");
+    expect(weightLabel(7.5)).toBe("2 ສະຫຼຶງ");
+    expect(weightLabel(15)).toBe("1 ບາດ");
+    expect(weightLabel(30)).toBe("2 ບາດ");
     expect(weightLabel(1)).toBe("1 ກລາມ");
-    expect(weightLabel(3.75)).toBe("3.75 ກລາມ");
+    expect(weightLabel(3.81)).toBe("3.81 ກລາມ");
     expect(weightLabel(1000)).toBe("1 ກິໂລ");
     expect(weightLabel(0)).toBe("");
   });
@@ -125,7 +125,7 @@ describe("weightLabel / splitWeight / gramsOf (Weight form)", () => {
       const g = gramsOf(amount, unit);
       expect(splitWeight(g)).toEqual({ amount, unit });
     }
-    expect(gramsOf("1", "ສະຫຼຶງ")).toBe(3.811);
+    expect(gramsOf("1", "ສະຫຼຶງ")).toBe(3.75);
     expect(gramsOf("", "ບາດ")).toBe(0);
     expect(gramsOf("-1", "ບາດ")).toBe(0);
   });

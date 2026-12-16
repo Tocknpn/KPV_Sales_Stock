@@ -20,8 +20,8 @@ const r = newRouter();
 
 // Every SKU is gold (decided 2026-11-17): its Baht weight follows its size.
 // A Baht is the grams set for the unit ບາດ in Settings > Units, so a 1 ບາດ
-// size stays 1 Baht when the admin changes it (15.244 until a ບາດ unit exists).
-export const GRAMS_PER_BAHT = 15.244;
+// size stays 1 Baht when the admin changes it (KPV fallback: 15 g).
+export const GRAMS_PER_BAHT = 15;
 const BAHT_UNIT = "ບາດ";
 const perBahtOf = (units: SkuUnit[]) => Number(units.find((u) => u.unit === BAHT_UNIT)?.gram_value) || GRAMS_PER_BAHT;
 const gramsPerBaht = async (store: Store) => perBahtOf(await store.skuUnits());
@@ -195,7 +195,7 @@ r.post("/skus", async (c) => {
     listHaving(store, "skuTypes", (l) => l.some((t) => t.type_id === body.type_id)),
     listHaving(store, "skuWeights", (l) => l.some((w) => w.weight_id === body.weight_id)),
   ]);
-  if (!body.weight_id) throw new HttpError(400, "name, type_id and weight_id are required", "BAD_SKU");
+  if (!body.weight_id && !(body.noWeight === true && user.role === 'admin')) throw new HttpError(400, "name, type_id and weight_id are required", "BAD_SKU");
   const built = buildSku(body, types, weights, await gramsPerBaht(store));
   if (typeof built === "string") throw new HttpError(400, built, "BAD_SKU");
   const hasPlan = built.avg !== null || built.lead !== null;
@@ -329,6 +329,10 @@ r.patch("/skus/:id", async (c) => {
   if (catalogue && user.role !== "admin") throw new HttpError(403, "Only an admin can rename an SKU or change its type, size or status", "ROLE_DENIED");
   if (body.size !== undefined) body.weight_id = (await sizeFromBody(store, body.size)).weight_id;
   const patch: Partial<MasterSku> = {};
+  if (body.noWeight === true) {
+    if (user.role !== 'admin' || body.weight_id || body.size) throw new HttpError(403,'Admin only','ROLE_DENIED');
+    Object.assign(patch,{weight_id:null,std_gram_weight:null,baht_weight:0});
+  }
   const nameInput = body.name ?? body.name_lo ?? body.name_en;
   if (nameInput !== undefined) {
     const name = stripWeight(String(nameInput ?? "")).slice(0, 120);
@@ -521,6 +525,15 @@ r.patch("/sku-weights/:id", requireAdmin, async (c) => {
 // unit and each SKU of those sizes.
 r.get("/sku-units", async (c) => c.json({ units: await storeFor(c).skuUnits() }));
 
+r.post('/settings/conversion',requireAdmin,async c=>{
+  const store=storeFor(c);
+  const {g,s,h,version,confirmation}=await readBody(c);
+  if(!Number.isFinite(g)||g<=0||!Number.isInteger(s)||!Number.isInteger(h)||s<1||h<1) throw new HttpError(400,'Invalid conversion','BAD_UNIT');
+  if(confirmation!=null && (confirmation!=='UPDATE WEIGHT CONVERSION'||!version)) throw new HttpError(400,'Preview and confirm first','CONFIRMATION_REQUIRED');
+  if(!store.conversion) throw new HttpError(409,'Conversion changes require Supabase','LIVE_REQUIRED');
+  return c.json(await store.conversion({p_g:g,p_s:s,p_h:h,p_version:version??null,p_confirmation:confirmation??null}));
+});
+
 function readUnitGrams(body: Record<string, any>) {
   const g = Number(body.gram_value);
   if (!(g > 0) || g > 100_000_000) throw new HttpError(400, "Enter the grams in 1 unit, above 0", "BAD_UNIT");
@@ -544,6 +557,7 @@ r.patch("/sku-units/:unit", requireAdmin, async (c) => {
   const store = storeFor(c);
   const body = await readBody(c);
   const name = c.req.param("unit") ?? "";
+  if (['ບາດ','ສະຫຼຶງ','ຫຸນ'].includes(name) && (await store.config()).stock_out_mode==='company') throw new HttpError(409,'Use Company weight converter','CONVERTER_REQUIRED');
   const units = await fresh(store).skuUnits();
   if (!units.some((u) => u.unit === name)) throw new HttpError(404, "Unit not found", "NOT_FOUND");
   const patch: Partial<SkuUnit> = {};
@@ -610,6 +624,7 @@ r.post("/settings/config", requireAdmin, async (c) => {
   // is hidden since 2026-11-17 (every day uses "dynamic"); the API stays so the
   // setting can come back.
   if (body.stockOutMode !== undefined) {
+    if ((await store.config()).stock_out_mode === 'company') throw new HttpError(409,'Company ledger is active','BAD_CONFIG');
     if (body.stockOutMode !== "dynamic" && body.stockOutMode !== "single") {
       throw new HttpError(400, "stockOutMode must be dynamic or single", "BAD_CONFIG");
     }

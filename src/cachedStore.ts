@@ -34,6 +34,7 @@ const INVALIDATES: Partial<Record<keyof Store, readonly MemoMethod[]>> = {
   updateSkuWeight: ["skuWeights"],
   createSkuUnit: ["skuUnits"],
   updateSkuUnit: ["skuUnits"],
+  conversion: ['skuUnits','skuWeights','skus'],
   updateConfig: ["config", "goldPrice"],
   upsertRule: ["rules"],
   deleteRules: ["rules"],

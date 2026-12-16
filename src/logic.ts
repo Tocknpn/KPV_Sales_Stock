@@ -144,6 +144,7 @@ export interface DayFailure {
 export function stepFields(status: DeskStatus, mode: StockOutMode): readonly LedgerChangeField[] {
   if (status === "opening") return ["before_start_stock_in", "opening_qty"];
   if (status === "check_in" || status === "final_stock") {
+    if (mode === "company") return ["stock_in", "stock_out_single", "withdraw"];
     return mode === "single" ? ["stock_in", "stock_out_single"] : ["stock_in", "retail_sale", "wholesale", "destock", "withdraw"];
   }
   return [];
@@ -247,8 +248,8 @@ export function buildDeskCards(
         lastActorAt: actor?.at ?? null,
         status,
         totalPcs,
-        totalBaht: round2(totalBaht),
-        totalGram: round2(totalGram),
+        totalBaht: _config.stock_out_mode==='company' ? round3(totalBaht) : round2(totalBaht),
+        totalGram: _config.stock_out_mode==='company' ? round3(totalGram) : round2(totalGram),
         valueLak: round2(totalLak),
         skuCount: rows.length,
         criticalCount,
@@ -287,6 +288,7 @@ export function buildDeskDetail(
       name_lo: sku?.name_lo ?? null,
       category: sku?.category ?? "",
       weight_name: sku?.weight_id ? weightById.get(sku.weight_id)?.name_en ?? null : null,
+      weight_id: sku?.weight_id ?? null,
       // The day grid groups by Type, labelled in Lao.
       type_id: sku?.type_id ?? null,
       type_label: (sku?.type_id && (typeById.get(sku.type_id)?.ty.name_lo || typeById.get(sku.type_id)?.ty.name_en)) || sku?.category || "",
@@ -331,11 +333,19 @@ export function buildDeskDetail(
       order_eta: branchRow?.order?.eta ?? null,
     };
   });
+  if ((day?.stock_out_mode ?? config.stock_out_mode) === 'company') {
+    const lao = new Intl.Collator('lo', {numeric:true});
+    const rank = (s:string) => /[\u0e80-\u0eff]/.test(s[0]) ? 0 : 1;
+    rows.sort((a,b) => Number(a.type_order)-Number(b.type_order) ||
+      (a.std_gram_weight ?? Infinity)-(b.std_gram_weight ?? Infinity) ||
+      rank(a.name_lo || a.name_en)-rank(b.name_lo || b.name_en) ||
+      lao.compare(a.name_lo || a.name_en,b.name_lo || b.name_en) || a.sku_id.localeCompare(b.sku_id));
+  }
   const totals = rows.reduce(
     (acc, r) => {
       acc.pcs += r.closing_qty;
-      acc.baht += r.closing_baht;
-      acc.gram += r.closing_gram;
+      acc.baht += r.closing_qty * r.baht_weight_each;
+      acc.gram += r.closing_qty * r.gram_weight_each;
       acc.valueLak += r.value_lak;
       return acc;
     },
@@ -363,8 +373,8 @@ export function buildDeskDetail(
     rows,
     totals: {
       pcs: totals.pcs,
-      baht: round2(totals.baht),
-      gram: round2(totals.gram),
+      baht: config.stock_out_mode==='company' ? round3(totals.baht) : round2(totals.baht),
+      gram: config.stock_out_mode==='company' ? round3(totals.gram) : round2(totals.gram),
       valueLak: round2(totals.valueLak),
     },
     criticalItems: rows.filter((r) => needsOrder(r.branch_status)).length,
@@ -609,7 +619,7 @@ export function buildDashboard(input: DashboardInput) {
   const bahtByCategory = new Map<string, { baht: number; pcs: number }>();
   for (const p of scoped) {
     const b = bahtOf(p.sku, p.qty);
-    if (b <= 0) continue;
+    if (p.qty <= 0) continue;
     const cur = bahtByCategory.get(p.sku.category) ?? { baht: 0, pcs: 0 };
     cur.baht += b;
     cur.pcs += p.qty;
@@ -642,7 +652,7 @@ export function buildDashboard(input: DashboardInput) {
   return {
     asOf: today,
     portfolio: {
-      total_baht_gold: round2(baht),
+      total_baht_gold: config.stock_out_mode === 'company' ? round3(baht) : round2(baht),
       total_pcs: pcs,
       lak_value: round2(lak),
       spotLakPerBaht: lakPerBaht,
@@ -667,7 +677,7 @@ export function buildDashboard(input: DashboardInput) {
     capacity,
     donut,
     branchCards,
-    movement: buildMovement(movementRows.filter((r) => categoryOk(skuById.get(r.sku_id))), skus, lakPerBaht),
+    movement: buildMovement(movementRows.filter((r) => categoryOk(skuById.get(r.sku_id))), skus, lakPerBaht, config.stock_out_mode==='company'),
     watchlist: {
       lowCount: lowItems.length,
       overCount: over.length,
@@ -678,7 +688,8 @@ export function buildDashboard(input: DashboardInput) {
   };
 }
 
-export function buildMovement(movementRows: LedgerRow[], skus: MasterSku[], lakPerBaht: number) {
+export function buildMovement(movementRows: LedgerRow[], skus: MasterSku[], lakPerBaht: number, company=false) {
+  let withdrawn=0;
   const skuById = new Map(skus.map((s) => [s.sku_id, s]));
   let inPcs = 0,
     inLak = 0,
@@ -687,13 +698,15 @@ export function buildMovement(movementRows: LedgerRow[], skus: MasterSku[], lakP
   for (const r of movementRows) {
     if (r.excluded) continue;
     const sku = skuById.get(r.sku_id);
-    inPcs += movementIn(r);
-    inLak += valueLak(sku, movementIn(r), lakPerBaht);
-    const out = movementOut(r);
+    const incoming=movementIn(r)+(r.before_start_stock_in??0);
+    inPcs += incoming;
+    inLak += valueLak(sku, incoming, lakPerBaht);
+    withdrawn+=r.withdraw??0;
+    const out = movementOut(r)-(company?(r.withdraw??0):0);
     outPcs += out;
     outLak += valueLak(sku, out, lakPerBaht);
   }
-  return { inPcs, inLak: round2(inLak), outPcs, outLak: round2(outLak) };
+  return { inPcs, inLak: round2(inLak), outPcs, outLak: round2(outLak), ...(company?{withdrawn}:{}) };
 }
 
 // "Days in stock" is an estimate (there is no lot tracking): days since this
@@ -804,8 +817,8 @@ export function buildReport(periodRows: LedgerRow[], periodDays: DeskDay[], skus
       wholesaleSum += r.wholesale;
       returnedSum += r.destock;
       withdrawnSum += r.withdraw ?? 0;
-      inSum += movementIn(r);
-      outSum += movementOut(r);
+      inSum += movementIn(r) + (r.before_start_stock_in ?? 0);
+      outSum += movementOut(r) - (config.stock_out_mode === 'company' ? r.withdraw : 0);
       // A count adjustment only exists once the day is settled.
       if (statusOf(r) === "done" && r.counted_qty != null) adjustSum += r.counted_qty - r.closing_qty;
     }
@@ -829,7 +842,8 @@ export function buildReport(periodRows: LedgerRow[], periodDays: DeskDay[], skus
       std_gram_weight: sku?.std_gram_weight ?? null,
       icon: sku?.icon ?? "ring",
       category: sku?.category ?? "",
-      delta: inSum - outSum + adjustSum,
+      opening: first.opening_qty, stock_in: inSum, stock_out: outSum,
+      delta: inSum - outSum + adjustSum - (config.stock_out_mode === 'company' ? withdrawnSum : 0),
       adjust: adjustSum,
       closing_qty: closing,
       value_lak: round2(valueLak(sku, closing, lakPerBaht)),
@@ -851,7 +865,7 @@ export function buildReport(periodRows: LedgerRow[], periodDays: DeskDay[], skus
   for (const it of items) it.fillPct = Math.max(0, Math.min(100, round1((it.closing_qty / biggest) * 100)));
   for (const bucket of Object.values(kpi)) {
     bucket.lak = round2(bucket.lak);
-    bucket.baht = round2(bucket.baht);
+    bucket.baht = config.stock_out_mode === 'company' ? round3(bucket.baht) : round2(bucket.baht);
   }
   const doneDays = periodDays.filter((d) => d.status === "done").length;
 
@@ -862,6 +876,9 @@ export function buildReport(periodRows: LedgerRow[], periodDays: DeskDay[], skus
       .map((r) => ({
         ...r,
         name_en: skuById.get(r.sku_id)?.name_en ?? r.sku_id,
+        weight_id: skuById.get(r.sku_id)?.weight_id ?? null,
+        baht_weight: skuById.get(r.sku_id)?.baht_weight ?? null,
+        std_gram_weight: skuById.get(r.sku_id)?.std_gram_weight ?? null,
         day_status: statusOf(r) ?? "check_in",
       }))
       .sort((a, b) => b.ledger_date.localeCompare(a.ledger_date) || a.desk_id.localeCompare(b.desk_id)),
