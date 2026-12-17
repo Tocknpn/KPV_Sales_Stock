@@ -114,7 +114,7 @@ export function openCaseInfoSheet(ctx) {
             })
             .join("")
         : "";
-      const total = init ? `${fmtBaht(init.total_baht, 2)} Baht · ${fmtInt(init.total_pcs)} ${t("day.caseInfoPcs")}${SHOW_VALUE ? ` · ≈ ₭${fmtInt(init.valueLak)}` : ""}` : dash;
+      const total = init ? `${fmtBaht(init.total_baht, 3)} Baht · ${fmtInt(init.total_pcs)} ${t("day.caseInfoPcs")}${SHOW_VALUE ? ` · ≈ ₭${fmtInt(init.valueLak)}` : ""}` : dash;
       const item = (label, value) =>
         `<div class="flex justify-between gap-4 py-2"><dt class="text-gray-600">${label}</dt><dd class="text-right font-semibold text-gray-900">${value}</dd></div>`;
       body.innerHTML = `

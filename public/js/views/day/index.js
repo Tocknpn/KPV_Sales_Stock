@@ -23,7 +23,7 @@
 import { api, openPrintTab } from "../../api.js";
 import { state } from "../../state.js";
 import { toast, openSheet, closeSheet, openActionSheet, successOverlay } from "../../ui.js";
-import { fmtBaht, fmtInt, fmtDate, escapeHtml, statusPillClasses } from "../../util.js";
+import { fmtBaht, fmtGram, fmtInt, fmtDate, escapeHtml, statusPillClasses } from "../../util.js";
 import { t, getLang } from "../../i18n.js";
 import { closingOf, groupKeyOf, renderRow, patchRow, headerHtml, gridTemplate, gridMinWidth, columnsFor, skuName } from "./row.js";
 import { createSaveQueue, clampQty } from "./save-queue.js";
@@ -321,7 +321,7 @@ function refreshTotals() {
   if (!el || !S) return;
   const { pcs, baht, grams, low } = totals();
   el.innerHTML = `
-    <span class="min-w-0 font-extrabold tabular-nums text-gray-900">${fmtBaht(baht, 3)} Baht · ${fmtBaht(grams,3)} g · ${fmtInt(pcs)} pcs</span>
+    <span class="min-w-0 font-extrabold tabular-nums text-gray-900">${fmtBaht(baht, 3)} Baht · ${fmtGram(grams)} g · ${fmtInt(pcs)} pcs</span>
     <span class="flex shrink-0 items-center gap-2 text-xs font-semibold">
       ${S.saveState ? `<span class="text-gray-600" role="status">${S.saveState === "saving" ? t("day.saving") : S.saveState === "offline" ? `<b class="text-danger">${t("day.offline")}</b>` : S.saveState === "error" ? `<b class="text-danger">${t("day.saveFailed")}</b>` : t("day.saved")}</span>` : ""}
       ${low ? `<span class="font-extrabold text-danger">■ ${tf("day.lowCount", { n: low })}</span>` : ""}
@@ -465,7 +465,7 @@ export function groupMeta(list) {
     baht += closing * (r.baht_weight_each || 0);
   }
   const grams = list.reduce((n,r)=>n+closingOf(r)*(r.gram_weight_each||0),0);
-  return `${fmtInt(pcs)} pcs · ${fmtBaht(baht, 3)} Baht · ${fmtBaht(grams,3)} g`;
+  return `${fmtInt(pcs)} pcs · ${fmtBaht(baht, 3)} Baht · ${fmtGram(grams)} g`;
 }
 
 function rowView(r) {
