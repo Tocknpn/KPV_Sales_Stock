@@ -24,12 +24,12 @@
     "enabled": true
   },
   "vars": {
-    "APP_VERSION": "1.0.0",
+    "APP_VERSION": "2.0.0",
     "BUILD_DATE": "2026-11-02"
   },
   "previews": {
     "vars": {
-      "APP_VERSION": "1.0.0-preview",
+      "APP_VERSION": "2.0.0-preview",
       "BUILD_DATE": "2026-12-16"
     }
   }
