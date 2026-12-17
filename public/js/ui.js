@@ -91,9 +91,19 @@ function trapFocus(e) {
   }
 }
 
-export function openSheet(innerHtml, { onMount, title, anchorEl } = {}) {
+function positionDropdown() {
+  const panel = sheetHost().querySelector('[role="dialog"]');
+  const rect = lastFocusedBeforeSheet.getBoundingClientRect();
+  const top = rect.bottom + 6;
+  panel.style.top = `${top}px`;
+  panel.style.left = `${Math.max(8, rect.right - panel.offsetWidth)}px`;
+  panel.style.maxHeight = `${Math.max(0, window.innerHeight - top - 8)}px`;
+}
+
+export function openSheet(innerHtml, { onMount, title, anchorEl, dropdownEl } = {}) {
   const host = sheetHost();
-  lastFocusedBeforeSheet = document.activeElement;
+  window.removeEventListener("resize", positionDropdown);
+  lastFocusedBeforeSheet = dropdownEl || document.activeElement;
   // Anchored sheets (e.g. a dropdown-style trigger) open with their top edge
   // level with the trigger instead of sliding up from the bottom — keeps the
   // user's eye/focus point on screen instead of jumping it down to whatever
@@ -102,24 +112,30 @@ export function openSheet(innerHtml, { onMount, title, anchorEl } = {}) {
   // to leave it at least 280px of height.
   const anchorTop = anchorEl ? Math.max(12, Math.min(anchorEl.getBoundingClientRect().top, window.innerHeight - 296)) : null;
   const panelClass =
-    anchorTop != null
+    dropdownEl
+      ? "absolute flex w-56 max-w-[calc(100vw-16px)] flex-col rounded-2xl bg-white shadow-pop"
+      : anchorTop != null
       ? "absolute inset-x-0 mx-auto flex max-h-[80vh] w-full max-w-[430px] flex-col rounded-3xl bg-white shadow-pop"
       : "absolute inset-x-0 bottom-0 mx-auto flex max-h-[92vh] w-full max-w-[430px] flex-col rounded-t-3xl bg-white shadow-pop";
   const panelStyle = anchorTop != null ? `style="top:${anchorTop}px;max-height:${Math.max(280, window.innerHeight - anchorTop - 16)}px"` : "";
   host.innerHTML = `
-    <div class="absolute inset-0 bg-gray-900/40" data-close></div>
+    <div class="absolute inset-0 ${dropdownEl ? '' : 'bg-gray-900/40'}" data-close></div>
     <div class="${panelClass}" ${panelStyle}
          role="dialog" aria-modal="true" aria-labelledby="sheet-title" tabindex="-1">
-      <div class="flex items-center justify-between border-b border-hairline px-5 py-4">
+      <div class="flex items-center justify-between border-b border-hairline ${dropdownEl ? 'px-4 py-1' : 'px-5 py-4'}">
         <h2 id="sheet-title" class="text-base font-bold text-gray-900">${title ?? ""}</h2>
         <button data-close aria-label="Close" class="focus-ring tap-target -mr-2 flex items-center justify-center rounded-full text-gray-600">
           <svg class="h-5 w-5 md:h-6 md:w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" d="M6 6l12 12M18 6L6 18"/></svg>
         </button>
       </div>
-      <div class="flex-1 overflow-y-auto px-5 py-4 no-scrollbar" id="sheet-body">${innerHtml}</div>
+      <div class="flex-1 overflow-y-auto ${dropdownEl ? 'p-1' : 'px-5 py-4'} no-scrollbar" id="sheet-body">${innerHtml}</div>
     </div>`;
   host.classList.remove("hidden");
   document.body.style.overflow = "hidden";
+  if (dropdownEl) {
+    positionDropdown();
+    window.addEventListener("resize", positionDropdown);
+  }
   // A history entry of its own, so the phone's Back closes the sheet.
   sheetOpened();
   host.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", closeSheet));
@@ -140,6 +156,7 @@ export function closeSheet(opts) {
   const host = sheetHost();
   const wasOpen = isSheetOpen();
   host.removeEventListener("keydown", trapFocus);
+  window.removeEventListener("resize", positionDropdown);
   host.classList.add("hidden");
   host.innerHTML = "";
   document.body.style.overflow = "";
@@ -149,7 +166,7 @@ export function closeSheet(opts) {
 }
 
 // anchorEl: open level with the trigger instead of from the bottom.
-export function openActionSheet(title, options, onPick, { anchorEl } = {}) {
+export function openActionSheet(title, options, onPick, { anchorEl, dropdownEl } = {}) {
   const rows = options
     .map(
       (opt, i) => `
@@ -162,6 +179,7 @@ export function openActionSheet(title, options, onPick, { anchorEl } = {}) {
   openSheet(`<div class="flex flex-col gap-0.5 pb-2">${rows}</div>`, {
     title,
     anchorEl,
+    dropdownEl,
     onMount: (body) => {
       body.querySelectorAll("[data-pick]").forEach((btn) => {
         btn.addEventListener("click", () => {

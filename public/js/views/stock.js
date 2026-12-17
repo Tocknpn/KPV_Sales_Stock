@@ -47,26 +47,23 @@ function renderTopbar() {
   const admin = isAdmin(state.user);
   const el = document.getElementById("topbar-slot");
   const caret = `<svg class="h-3 w-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M6 9l6 6 6-6"/></svg>`;
-  // Row 1: title, date chip, overdue/active badges. Row 2: the branch, as small grey
-  // text (a tappable chip only for an admin, who can switch branches).
+  // Keep the date and branch together even when the badges wrap.
   el.innerHTML = `
     <div class="flex flex-wrap items-center gap-x-2 gap-y-1.5">
       <h1 class="text-lg font-extrabold text-gray-900">${t("stock.title")}</h1>
-      <button id="date-select" class="chip shrink-0 gap-1 border-hairline bg-white py-1 text-gray-700">
-        <span id="date-label">${fmtDate(state.stock.date)}</span>${caret}
-      </button>
+      <div class="flex min-w-0 max-w-full items-center gap-1.5">
+        <button id="date-select" class="chip shrink-0 gap-1 border-hairline bg-white py-1 text-gray-700">
+          <span id="date-label">${fmtDate(state.stock.date)}</span>${caret}
+        </button>
+        ${admin
+          ? `<button id="branch-select" aria-haspopup="dialog" class="chip min-w-0 gap-1 border-hairline bg-white py-1 text-gray-700"><span id="branch-label" class="truncate">${escapeHtml(branchName(state.stock.branch))}</span>${caret}</button>`
+          : `<p id="branch-label" class="truncate text-[11px] font-medium text-gray-500">${escapeHtml(branchName(state.stock.branch))}</p>`}
+      </div>
       <div id="stock-badges" class="ml-auto flex flex-wrap justify-end gap-1.5"></div>
-    </div>
-    <div class="mt-1">
-      ${
-        admin
-          ? `<button id="branch-select" class="chip max-w-full gap-1 border-hairline bg-white py-0.5 text-[11px] text-gray-600"><span id="branch-label" class="truncate">${escapeHtml(branchName(state.stock.branch))}</span>${caret}</button>`
-          : `<p id="branch-label" class="truncate text-[11px] font-medium text-gray-500">${escapeHtml(branchName(state.stock.branch))}</p>`
-      }
     </div>`;
 
   if (admin) {
-    document.getElementById("branch-select").addEventListener("click", () => {
+    document.getElementById("branch-select").addEventListener("click", (e) => {
       openActionSheet(
         t("stock.selectBranch"),
         branches.map((b) => ({ label: branchName(b.branch_id), value: b.branch_id, selected: b.branch_id === state.stock.branch })),
@@ -74,7 +71,8 @@ function renderTopbar() {
           state.stock.branch = opt.value;
           document.getElementById("branch-label").textContent = opt.label;
           refreshCards();
-        }
+        },
+        { dropdownEl: e.currentTarget }
       );
     });
   }
