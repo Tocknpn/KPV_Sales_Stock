@@ -1,7 +1,7 @@
 import { api } from "../api.js";
 import { state, branchName } from "../state.js";
 import { toast, toastAction, openSheet, closeSheet, openActionSheet } from "../ui.js";
-import { fmtBaht, fmtInt, fmtDate, escapeHtml, fmtClock, fmtLaosStamp, laosDateOf, flameIcon, SHOW_VALUE } from "../util.js";
+import { fmtBaht, fmtGram, fmtInt, fmtDate, escapeHtml, fmtClock, fmtLaosStamp, laosDateOf, flameIcon, SHOW_VALUE } from "../util.js";
 import { t, tf } from "../i18n.js";
 import { renderCalendar } from "../calendar.js";
 import { isAdmin, isManager } from "../session.js";
@@ -343,9 +343,7 @@ function lastStamp(d) {
   return tf("stock.lastStamp", { name: d.lastActorName, time });
 }
 
-const fmtGram = (n) => Number(n ?? 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 3 });
-
-// Two cards a row (one on very narrow phones). Weight in grams leads; Baht,
+// Two cards a row (one on very narrow phones). Baht leads; grams,
 // pieces (and the value in LAK while SHOW_VALUE) follow; the two step buttons share the bottom.
 function renderCard(d) {
   const overdue = d.tier === "overdue";

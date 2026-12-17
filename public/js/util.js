@@ -5,7 +5,11 @@ export function fmtInt(n) {
 }
 
 export function fmtBaht(n, digits = 1) {
-  return Number(n).toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  return Number(n).toLocaleString("en-US", { maximumFractionDigits: digits });
+}
+
+export function fmtGram(n) {
+  return Number(n ?? 0).toLocaleString("en-US", { maximumFractionDigits: 1 });
 }
 
 export function fmtLak(n) {
