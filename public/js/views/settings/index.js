@@ -11,7 +11,7 @@ import { renderAudit } from "./audit.js";
 import { profileCardHtml } from "./profile.js";
 
 const MENU = [
-  {id:'converter',labelKey:'settings.converter',render:renderConverter,adminOnly:true,icon:'<path d="M3 7h18l-5-5M21 17H3l5 5"/>'},
+  { id: "converter", labelKey: "settings.converter", render: renderConverter, adminOnly: true, icon: `<path d="M3 7h18m-4-4 4 4-4 4M21 17H3m4-4-4 4 4 4"/>` },
   { id: "sku", labelKey: "settings.menuSku", render: renderSku, icon: `<path stroke-linecap="round" stroke-linejoin="round" d="M3 8l9-4 9 4-9 4-9-4z"/><path stroke-linecap="round" stroke-linejoin="round" d="M3 8v9l9 4 9-4V8M12 12v9"/>` },
   { id: "users", labelKey: "settings.menuUsers", render: renderUsers, icon: `<circle cx="9" cy="8" r="3"/><path stroke-linecap="round" d="M3 20c1-3.5 3.3-5.5 6-5.5s5 2 6 5.5"/><circle cx="17.5" cy="9" r="2.3"/><path stroke-linecap="round" d="M15.8 14.3c2 .2 3.6 2 4.2 4.2"/>` },
   { id: "audit", labelKey: "audit.menu", render: renderAudit, icon: `<path stroke-linecap="round" stroke-linejoin="round" d="M8 4h8l3 3v13H5V4h3z"/><path stroke-linecap="round" d="M9 12h6M9 16h6M9 8h3"/>` },
@@ -57,23 +57,26 @@ function goldStrip() {
     </div>`;
 }
 
+function menuIcon(paths) {
+  return `
+    <span aria-hidden="true" class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-50 text-brand-600">
+      <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${paths}</svg>
+    </span>`;
+}
+
 function menuRow(item) {
   return `
     <button data-menu="${item.id}" class="tap-target flex w-full items-center gap-3 px-4 py-3.5 text-left active:bg-gray-50">
-      <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-50 text-brand-600">
-        <svg class="h-4.5 w-4.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">${item.icon}</svg>
-      </span>
+      ${menuIcon(item.icon)}
       <span class="flex-1 text-sm font-bold text-gray-900">${t(item.labelKey)}</span>
-      <svg class="h-4 w-4 shrink-0 text-gray-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
+      <svg aria-hidden="true" class="h-4 w-4 shrink-0 text-gray-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><path stroke-linecap="round" stroke-linejoin="round" d="M8.5 5l7 7-7 7"/></svg>
     </button>`;
 }
 
 function languageRow() {
   return `
     <div class="flex items-center gap-3 px-4 py-3.5">
-      <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-50 text-brand-600">
-        <svg class="h-4.5 w-4.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path stroke-linecap="round" d="M3 12h18M12 3c2.5 2.5 3.8 6 3.8 9s-1.3 6.5-3.8 9c-2.5-2.5-3.8-6-3.8-9S9.5 5.5 12 3z"/></svg>
-      </span>
+      ${menuIcon('<circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="3.8" ry="9"/><path d="M3 12h18"/>')}
       <span class="flex-1 text-sm font-bold text-gray-900">${t("settings.menuLanguage")}</span>
       <div class="flex rounded-lg bg-gray-200 p-0.5">
         <button id="lang-lo" data-lang="lo" class="lang-toggle rounded-md px-3 py-1.5 text-xs font-bold">${t("settings.lao")}</button>
