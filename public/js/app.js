@@ -38,9 +38,8 @@ function paintBanner() {
   let text = "";
   if (dataMeta.dataMode === "test") text = t("mode.test");
   else if (dataMeta.dataMode === "production" && typeof dataMeta.seedRows === "number" && dataMeta.seedRows > 0) text = tf("mode.seedLeft", { n: dataMeta.seedRows });
-  if (isViewOnly(state.user)) text = [text, "View only / ເບິ່ງໄດ້ເທົ່ານັ້ນ"].filter(Boolean).join(" · ");
   el.textContent = text;
-  const tone = dataMeta.dataMode === "test" ? "bg-warning-bg text-warning" : isViewOnly(state.user) ? "bg-brand-50 text-brand-700" : "bg-danger-bg text-danger";
+  const tone = dataMeta.dataMode === "test" ? "bg-warning-bg text-warning" : "bg-danger-bg text-danger";
   el.className = text ? `${tone} border-b border-hairline px-4 py-2 text-center text-xs font-bold` : "hidden";
 }
 

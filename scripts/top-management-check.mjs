@@ -42,7 +42,7 @@ try {
     await page.goto('https://demo.invalid' + path, {waitUntil:'networkidle'});
     assert.deepEqual(errors, []);
     await page.waitForSelector(ready, {timeout:5000});
-    assert.match(await page.innerText('#mode-banner'), /View only/);
+    assert.doesNotMatch(await page.locator('#mode-banner').textContent(), /View only|ເບິ່ງໄດ້ເທົ່ານັ້ນ/);
     if (path === '/') assert.equal(new URL(page.url()).pathname, '/dashboard');
     if (path === '/settings/users') assert.deepEqual((await page.locator('[data-menu]').evaluateAll(nodes => nodes.map(n => n.dataset.menu))).sort(), ['audit','converter','sku']);
     if (path === '/settings/converter') assert.equal(await page.locator('#view-root form').count(), 0);
