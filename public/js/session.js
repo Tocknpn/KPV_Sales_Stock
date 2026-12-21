@@ -49,6 +49,15 @@ export function isBranchManager(user) {
   return user?.role === "manager";
 }
 
+export function isViewOnly(user) {
+  return user?.role === "top_management";
+}
+
+export function canReadAllBranches(user) {
+  return isAdmin(user) || isViewOnly(user);
+}
+
 export function roleLabelKey(role) {
+  if (role === "top_management") return "settings.topManagement";
   return role === "admin" ? "settings.admins" : role === "manager" ? "settings.managerRole" : "settings.staffRole";
 }

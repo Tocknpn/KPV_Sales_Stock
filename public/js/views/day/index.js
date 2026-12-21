@@ -22,6 +22,7 @@
 // stock.js owns the case cards and opens this with mountDay(deskCard, date, hooks).
 import { api, openPrintTab } from "../../api.js";
 import { state } from "../../state.js";
+import { isViewOnly } from "../../session.js";
 import { toast, openSheet, closeSheet, openActionSheet, successOverlay } from "../../ui.js";
 import { fmtBaht, fmtGram, fmtInt, fmtDate, escapeHtml, statusPillClasses } from "../../util.js";
 import { t, getLang } from "../../i18n.js";
@@ -401,7 +402,7 @@ function renderNotices() {
   } else if (S.view && S.status === "not_started" && S.date === state.meta.today) {
     parts.push(`<p class="mb-3 rounded-lg bg-gray-100 px-3 py-2.5 text-sm font-semibold text-gray-700">${t("day.todayPreview")}</p>`);
   } else if (S.view && (S.shownDate || S.status !== "done")) {
-    const text = S.shownDate ? tf("day.viewLatest", { date: fmtDate(S.shownDate) }) : tf("day.viewOnly", { checkIn: t("step.checkIn"), close: t("step.close") });
+    const text = S.shownDate ? tf("day.viewLatest", { date: fmtDate(S.shownDate) }) : isViewOnly(state.user) ? "View only / ເບິ່ງໄດ້ເທົ່ານັ້ນ" : tf("day.viewOnly", { checkIn: t("step.checkIn"), close: t("step.close") });
     parts.push(`<p class="mb-3 rounded-lg bg-gray-100 px-3 py-2.5 text-sm font-semibold text-gray-700">${escapeHtml(text)}</p>`);
   } else if (S.status === "opening") {
     parts.push(`<p class="mb-3 rounded-lg bg-brand-50 px-3 py-2.5 text-sm font-semibold text-brand-700">${t("day.openingHint")}</p>`);
@@ -824,7 +825,7 @@ function openMenu() {
   const print = { label: t("day.downloadPdf"), value: "print" };
   // A day still in its opening step may be discarded when nothing was typed:
   // the way out of a ① tapped by mistake (before 2026-12-01 that was final).
-  const discard = S?.status === "opening" && !S.draft ? [{ label: t("day.discard"), value: "discard" }] : [];
+  const discard = !isViewOnly(state.user) && S?.status === "opening" && !S.draft ? [{ label: t("day.discard"), value: "discard" }] : [];
   // A Done day is read-only: only Case info is offered there.
   const editOpening = S && !S.readOnly && S.status !== "done" ? [{ label: t("day.editOpeningBalance"), value: "edit-opening" }] : [];
   const options = S?.readOnly

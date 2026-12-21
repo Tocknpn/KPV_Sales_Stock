@@ -8,7 +8,7 @@ import { api } from "../../api.js";
 import { t } from "../../i18n.js";
 import { escapeHtml } from "../../util.js";
 import { state, branchName } from "../../state.js";
-import { isAdmin, isBranchManager, roleLabelKey } from "../../session.js";
+import { isAdmin, isBranchManager, canReadAllBranches, roleLabelKey } from "../../session.js";
 import { toast, openSheet, closeSheet } from "../../ui.js";
 import { skeletonList } from "../../skeleton.js";
 
@@ -23,6 +23,7 @@ export async function renderUsers(root) {
     <div class="card p-4">
       <div class="flex gap-2">
         <span class="status-pill bg-brand-100 text-brand-700">${t("settings.admins")} · ${staff.roleCounts.admin ?? 0}</span>
+          ${staff.roleCounts.top_management ? `<span class="status-pill bg-gray-100 text-gray-600">${t("settings.topManagement")} · ${staff.roleCounts.top_management}</span>` : ""}
         <span class="status-pill bg-gray-100 text-gray-600">${t("settings.managerRole")} · ${staff.roleCounts.manager ?? 0}</span>
         <span class="status-pill bg-gray-100 text-gray-600">${t("settings.staffRole")} · ${staff.roleCounts.staff ?? 0}</span>
       </div>
@@ -193,13 +194,13 @@ function openUserForm(existing, root) {
         ? ""
         : `<label for="user-role" class="mb-1.5 mt-3 block text-xs font-bold text-gray-600">${t("users.role")}</label>
            <select id="user-role" class="input-filled">
-             ${["staff", "manager", "admin"].map((r) => `<option value="${r}" ${(existing?.role ?? "staff") === r ? "selected" : ""}>${t(roleLabelKey(r))}</option>`).join("")}
+             ${["staff", "manager", "admin", "top_management"].map((r) => `<option value="${r}" ${(existing?.role ?? "staff") === r ? "selected" : ""}>${t(roleLabelKey(r))}</option>`).join("")}
            </select>`
     }
 
     ${
       !(isSelf && existing.role === "admin")
-        ? `<div id="user-branch-wrap" class="${existing?.role === "admin" ? "hidden" : ""}">
+        ? `<div id="user-branch-wrap" class="${canReadAllBranches(existing) ? "hidden" : ""}">
              <label for="user-branch" class="mb-1.5 mt-3 block text-xs font-bold text-gray-600">${t("documents.branch")}</label>
              <select id="user-branch" class="input-filled">
                ${branches.map((b) => `<option value="${b.branch_id}" ${existing?.branch_id === b.branch_id ? "selected" : ""}>${escapeHtml(branchName(b.branch_id))}</option>`).join("")}
@@ -252,7 +253,7 @@ function openUserForm(existing, root) {
         }
 
         body.querySelector("#user-role")?.addEventListener("change", (e) => {
-          body.querySelector("#user-branch-wrap").classList.toggle("hidden", e.target.value === "admin");
+          body.querySelector("#user-branch-wrap").classList.toggle("hidden", canReadAllBranches({ role: e.target.value }));
         });
 
         let casesBefore = new Set();
@@ -289,16 +290,16 @@ function openUserForm(existing, root) {
             if (displayName !== existing.display_name) payload.displayName = displayName;
             if (username !== existing.username) payload.username = username;
             if (role !== existing.role) payload.role = role;
-            if (role !== "admin" && branchId !== existing.branch_id) payload.branchId = branchId;
+            if (!canReadAllBranches({ role }) && branchId !== existing.branch_id) payload.branchId = branchId;
             if (password) payload.password = password;
             if (Object.keys(payload).length) await api.updateUser(existing.id, payload);
-            const sameBranch = role !== "admin" && branchId === existing.branch_id;
+            const sameBranch = !canReadAllBranches({ role }) && branchId === existing.branch_id;
             if (sameBranch && !sameSet(cases, casesBefore)) await api.setUserCases(existing.id, [...cases]);
-            else if (role !== "admin" && !sameBranch && cases.size) await api.setUserCases(existing.id, [...cases]);
+            else if (!canReadAllBranches({ role }) && !sameBranch && cases.size) await api.setUserCases(existing.id, [...cases]);
           } else {
             const role = body.querySelector("#user-role").value;
-            const { id } = await api.createUser({ displayName, username, role, branchId: role === "admin" ? null : branchId, password });
-            if (role !== "admin" && cases.size) await api.setUserCases(id, [...cases]);
+            const { id } = await api.createUser({ displayName, username, role, branchId: canReadAllBranches({ role }) ? null : branchId, password });
+            if (!canReadAllBranches({ role }) && cases.size) await api.setUserCases(id, [...cases]);
           }
           await done("settings.savedToast");
         });

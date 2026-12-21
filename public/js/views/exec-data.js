@@ -4,7 +4,7 @@ import { api } from "../api.js";
 import { state, branchName } from "../state.js";
 import { openActionSheet } from "../ui.js";
 import { t } from "../i18n.js";
-import { isAdmin } from "../session.js";
+import { canReadAllBranches } from "../session.js";
 
 const TTL_MS = 60_000;
 let cache = { key: null, at: 0, data: null };
@@ -32,7 +32,7 @@ export function execFiltersHtml() {
   return `<div class="mt-3 flex gap-2">
     <button id="exec-period" class="chip flex-1 justify-between border-hairline bg-white text-gray-700"><span id="exec-period-label">${periodLabel(state.exec.days)}</span>${chevron}</button>
     ${
-      isAdmin(state.user)
+      canReadAllBranches(state.user)
         ? `<button id="exec-branch" class="chip flex-1 justify-between border-hairline bg-white text-gray-700"><span id="exec-branch-label" class="truncate">${state.exec.branch ? branchName(state.exec.branch) : t("documents.allBranches")}</span>${chevron}</button>`
         : ""
     }

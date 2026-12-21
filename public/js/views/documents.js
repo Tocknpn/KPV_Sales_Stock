@@ -5,7 +5,7 @@
 // One proposal per case per day; several cases saved together share a group
 // and print as one PDF, each case on its own pages.
 import { api, openDocumentPrint, openPrintTab, fillPrintTabMany, openGroupPrint } from "../api.js";
-import { isAdmin, isManager } from "../session.js";
+import { isAdmin, isManager, isViewOnly } from "../session.js";
 import { state, branchName, setStoredDocView } from "../state.js";
 import { toast, openSheet, closeSheet, openActionSheet } from "../ui.js";
 import { fmtDate, fmtDateTime, escapeHtml, icon, fmtInt, reorderChip, needsOrder } from "../util.js";
@@ -19,10 +19,10 @@ const CHEVRON = `<svg class="h-3 w-3 shrink-0 text-gray-500" viewBox="0 0 24 24"
 
 // Everyone of a branch sends proposals; the Sales Sup (or an admin) decides
 // and records what arrived.
-const canCreate = () => Boolean(state.user);
+const canCreate = () => Boolean(state.user) && !isViewOnly(state.user);
 const isSup = () => isManager(state.user);
 // Staff land on their own proposals; the Sales Sup and admin on everything.
-const mineOn = () => (state.documents.mine ?? !isSup()) === true;
+const mineOn = () => (state.documents.mine ?? (!isSup() && !isViewOnly(state.user))) === true;
 const round2 = (n) => Math.round(n * 100) / 100;
 
 function addDays(iso, n) {
@@ -355,7 +355,7 @@ function deskLabelOf(doc) {
 
 const isMine = (doc) => Boolean(doc.created_by_account) && doc.created_by_account === state.user?.accountId;
 // The Sales Sup edits or deletes any pending proposal of the branch; staff their own; an admin deletes anything.
-const mayEditDoc = (doc) => doc.kind === "proposal" && doc.status === "pending" && (isSup() || isMine(doc));
+const mayEditDoc = (doc) => !isViewOnly(state.user) && doc.kind === "proposal" && doc.status === "pending" && (isSup() || isMine(doc));
 const mayDeleteDoc = (doc) => isAdmin(state.user) || mayEditDoc(doc);
 const mayDecide = (doc) => isSup() && doc.kind === "proposal" && doc.status === "pending";
 const mayReceive = (doc) => isSup() && doc.kind === "proposal" && (doc.status === "approved" || doc.status === "received");

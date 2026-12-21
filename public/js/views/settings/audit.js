@@ -5,16 +5,16 @@ import { api } from "../../api.js";
 import { t } from "../../i18n.js";
 import { escapeHtml, fmtDate, laosDateOf } from "../../util.js";
 import { state, branchName } from "../../state.js";
-import { isAdmin } from "../../session.js";
+import { canReadAllBranches, isViewOnly } from "../../session.js";
 import { auditSentence, learnStaffNames } from "../day/history.js";
 
 export async function renderAudit(root) {
-  const admin = isAdmin(state.user);
+  const admin = canReadAllBranches(state.user);
   const branches = admin ? state.meta.branches : state.meta.branches.filter((b) => b.branch_id === state.user.branchId);
   const desks = state.meta.desks;
   let people = [];
   try {
-    people = (await api.settingsSummary()).staff.accounts;
+    if (!isViewOnly(state.user)) people = (await api.settingsSummary()).staff.accounts;
   } catch {}
 
   root.innerHTML = `

@@ -187,7 +187,7 @@ export type LedgerEntryPatch = Partial<
   Pick<LedgerRow, "before_start_stock_in" | "stock_in" | "retail_sale" | "wholesale" | "destock" | "withdraw" | "stock_out_single" | "performed_by" | "excluded" | "opening_qty">
 >;
 
-export type StaffRole = "staff" | "manager" | "admin";
+export type StaffRole = "staff" | "manager" | "admin" | "top_management";
 
 // Server/store-side shape — includes pin_hash (the password hash; the column
 // kept its old name). Never sent to the client.

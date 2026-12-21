@@ -8,7 +8,8 @@ import { api } from "../../api.js";
 import { t, tf } from "../../i18n.js";
 import { skuLabel } from "../../sku-groups.js";
 import { toast } from "../../ui.js";
-import { deskById } from "../../state.js";
+import { deskById, state } from "../../state.js";
+import { isViewOnly } from "../../session.js";
 import { escapeHtml, fmtBaht, fmtClock, fmtDate } from "../../util.js";
 import { skeletonList } from "../../skeleton.js";
 import { auditValue, changedKeys } from "../../audit-value.js";
@@ -34,6 +35,7 @@ function learnFromEntries(entries) {
 }
 
 async function learnFromAccounts(deskId) {
+  if (isViewOnly(state.user)) return;
   try {
     const branchId = deskById(deskId)?.branch_id;
     const res = await api.authAccounts(branchId);

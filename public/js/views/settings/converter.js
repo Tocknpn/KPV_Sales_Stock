@@ -1,4 +1,6 @@
 import {api} from '../../api.js';
+import {state} from '../../state.js';
+import {isViewOnly} from '../../session.js';
 import {getLang,t} from '../../i18n.js';
 import {toast} from '../../ui.js';
 import {setSizeLabels} from '../../sku-groups.js';
@@ -8,6 +10,14 @@ export async function renderConverter(root) {
   const grams=u=>Number(units.find(x=>x.unit===u)?.gram_value);
   const g=grams('ບາດ'), s=grams('ສະຫຼຶງ'), h=grams('ຫຸນ');
   const lo=getLang()==='lo';
+  if (isViewOnly(state.user)) {
+    root.innerHTML = `<div class="card text-sm tabular-nums">
+      <p>1 ບາດ = ${g} g = ${g/s} ສະຫຼຶງ</p>
+      <p>1 ສະຫຼຶງ = ${s} g = ${s/h} ຫຸນ</p>
+      <p>1 ຫຸນ = ${h} g</p>
+    </div>`;
+    return;
+  }
   const phrase='UPDATE WEIGHT CONVERSION';
   const row=(id,left,right,v,step)=>`<label class="grid grid-cols-3 items-center gap-2 py-2"><span>${left} =</span><input name="${id}" class="input-filled tabular-nums" type="number" min="${step}" step="${step}" required value="${v}">${right}</label>`;
   root.innerHTML=`<form class="card text-sm">

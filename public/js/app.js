@@ -3,7 +3,7 @@ import { state } from "./state.js";
 import { toast, isSheetOpen, closeSheet } from "./ui.js";
 import { parseLocation, pathFor, go, listen } from "./router.js";
 import { t, tf, getLang } from "./i18n.js";
-import { getToken, getCachedUser, clearSession, isAdmin } from "./session.js";
+import { getToken, getCachedUser, clearSession, canReadAllBranches, isViewOnly } from "./session.js";
 import { mountLogin } from "./views/login.js";
 import { mountStock, unmountStock } from "./views/stock.js";
 import { mountDocuments, unmountDocuments } from "./views/documents.js";
@@ -38,8 +38,9 @@ function paintBanner() {
   let text = "";
   if (dataMeta.dataMode === "test") text = t("mode.test");
   else if (dataMeta.dataMode === "production" && typeof dataMeta.seedRows === "number" && dataMeta.seedRows > 0) text = tf("mode.seedLeft", { n: dataMeta.seedRows });
+  if (isViewOnly(state.user)) text = [text, "View only / ເບິ່ງໄດ້ເທົ່ານັ້ນ"].filter(Boolean).join(" · ");
   el.textContent = text;
-  const tone = dataMeta.dataMode === "test" ? "bg-warning-bg text-warning" : "bg-danger-bg text-danger";
+  const tone = dataMeta.dataMode === "test" ? "bg-warning-bg text-warning" : isViewOnly(state.user) ? "bg-brand-50 text-brand-700" : "bg-danger-bg text-danger";
   el.className = text ? `${tone} border-b border-hairline px-4 py-2 text-center text-xs font-bold` : "hidden";
 }
 
@@ -118,9 +119,9 @@ async function loadMetaAndEnter() {
     state.user = state.meta.user;
     state.stock.date = state.meta.today;
     state.stock.branch = state.meta.branches[0]?.branch_id ?? null;
-    state.documents.branch = isAdmin(state.user) ? null : state.user.branchId;
-    state.dashboard.branch = isAdmin(state.user) ? null : state.user.branchId;
-    state.report.branch = isAdmin(state.user) ? null : state.user.branchId;
+    state.documents.branch = canReadAllBranches(state.user) ? null : state.user.branchId;
+    state.dashboard.branch = canReadAllBranches(state.user) ? null : state.user.branchId;
+    state.report.branch = canReadAllBranches(state.user) ? null : state.user.branchId;
     state.report.period = state.meta.today.slice(0, 7);
     if (!state.meta.live) {
       toast(t("app.demoMode"));
@@ -136,7 +137,11 @@ async function loadMetaAndEnter() {
 
 // Shows the screen the URL names. "/" and unknown paths become /daily_stock.
 async function routeFrom(route) {
-  if (!route.known) go(pathFor("stock"), { replace: true });
+  if (!route.known) {
+    const home = isViewOnly(state.user) ? "dashboard" : "stock";
+    go(pathFor(home), { replace: true });
+    route = { ...route, view: home };
+  }
   const params = Object.fromEntries(route.params.entries());
   await switchView(route.view, { sub: route.known ? route.sub : null, params }, { fromRoute: true });
 }

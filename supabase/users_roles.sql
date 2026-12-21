@@ -21,15 +21,16 @@
 -- ============================================================================
 
 -- ---------------------------------------------------------------------------
--- 1. Roles: staff | manager | admin. A non-admin always belongs to a branch.
+-- 1. Staff and managers require a branch. Top Management is branchless.
 -- ---------------------------------------------------------------------------
 alter table staff_accounts drop constraint if exists staff_accounts_role_check;
 alter table staff_accounts add constraint staff_accounts_role_check
-  check (role in ('staff', 'manager', 'admin'));
+  check (role in ('staff', 'manager', 'admin', 'top_management'));
 
 alter table staff_accounts drop constraint if exists staff_branch_required;
 alter table staff_accounts add constraint staff_branch_required
-  check (role = 'admin' or branch_id is not null);
+  check (role = 'admin' or (role = 'top_management' and branch_id is null)
+         or (role in ('staff', 'manager') and branch_id is not null));
 
 -- ---------------------------------------------------------------------------
 -- 2. Actor helpers. kpv_actor_id() / kpv_jwt_role() come from migration 02.
@@ -38,6 +39,34 @@ create or replace function kpv_actor() returns table (id uuid, role text, branch
 language sql stable as $$
   select s.id, s.role, s.branch_id from staff_accounts s where s.id = kpv_actor_id()
 $$;
+
+-- Deny before any rows change, even inside RPCs and on tables without a
+-- role-specific row guard. Login bookkeeping has no signed-in actor.
+create or replace function kpv_guard_view_only() returns trigger
+language plpgsql set search_path = public, pg_temp as $$
+begin
+  if exists (select 1 from kpv_actor() where role = 'top_management') then
+    raise exception 'ROLE_DENIED: view only';
+  end if;
+  return null;
+end $$;
+
+do $$
+declare t text;
+begin
+  foreach t in array array[
+    'branches','desks','staff_accounts','staff_main_case','desk_assignment',
+    'desk_days','daily_stock_ledger','transfers','branch_closed_day',
+    'documents','document_rows','doc_counters','audit_log','system_config',
+    'sku_type','sku_weight','sku_unit','master_sku','branch_sku',
+    'replenishment_rule','gold_prices','gold_price_history'
+  ] loop
+    if to_regclass('public.' || t) is null then continue; end if;
+    execute format('drop trigger if exists trg_guard_view_only on public.%I', t);
+    execute format('create trigger trg_guard_view_only before insert or update or delete or truncate on public.%I
+                    for each statement execute function kpv_guard_view_only()', t);
+  end loop;
+end $$;
 
 -- Raises ROLE_DENIED unless the acting user holds one of p_roles and (for a
 -- non-admin, when p_branch is given) belongs to p_branch.

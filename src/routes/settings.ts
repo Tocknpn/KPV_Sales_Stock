@@ -651,7 +651,8 @@ async function checkUsername(store: Store, raw: unknown, selfId: string | null) 
   }
   return username;
 }
-const roleOf = (v: unknown): StaffAccount["role"] => (v === "admin" ? "admin" : v === "manager" ? "manager" : "staff");
+const roleOf = (v: unknown): StaffAccount["role"] => (v === "admin" || v === "top_management" || v === "manager" ? v : "staff");
+const companyRole = (role: StaffAccount["role"]) => role === "admin" || role === "top_management";
 
 // An admin adds anyone. A Sales Sup (role "manager") adds staff to their own
 // branch only (decided 2026-11-27).
@@ -664,11 +665,11 @@ r.post("/users", requireManager, async (c) => {
   const role = supervisor ? "staff" : roleOf(body.role);
   if (supervisor && body.role !== undefined && body.role !== "staff") throw new HttpError(403, "A Sales Sup can only add staff", "ROLE_DENIED");
   if (supervisor && body.branchId !== undefined && body.branchId !== me.branchId) throw new HttpError(403, "A Sales Sup can only add staff to their own branch", "ROLE_DENIED");
-  const branch_id = role === "admin" ? null : supervisor ? me.branchId : String(body.branchId ?? "");
+  const branch_id = companyRole(role) ? null : supervisor ? me.branchId : String(body.branchId ?? "");
   if (!display_name) throw new HttpError(400, "Name is required", "BAD_USER");
   const username = await checkUsername(store, body.username, null);
   if (!isValidPassword(body.password)) throw new HttpError(400, `Password must be at least ${MIN_PASSWORD} characters`, "BAD_PASSWORD");
-  if (role !== "admin" && !(await listHaving(store, "branches", (l) => l.some((b) => b.branch_id === branch_id))).some((b) => b.branch_id === branch_id)) throw new HttpError(400, "Choose a branch", "BAD_BRANCH");
+  if (!companyRole(role) && !(await listHaving(store, "branches", (l) => l.some((b) => b.branch_id === branch_id))).some((b) => b.branch_id === branch_id)) throw new HttpError(400, "Choose a branch", "BAD_BRANCH");
   const account = await store.createStaffAccount({ display_name: display_name.slice(0, 60), username, role, branch_id, pin_hash: await hashPassword(body.password), password_plain: body.password });
   await audit(store, c.get("user"), "user.create", account.display_name, { id: account.id, role, branch_id }, { branchId: account.branch_id });
   return c.json({ id: account.id });
@@ -705,9 +706,9 @@ r.patch("/users/:id", requireManager, async (c) => {
     }
   }
   // Role (title) and branch: admin only (the Sales Sup check above refuses
-  // both). An admin has no branch; everyone else needs one.
-  if (body.role !== undefined && body.role !== "staff" && body.role !== "manager" && body.role !== "admin") {
-    throw new HttpError(400, "role must be staff, manager or admin", "BAD_ROLE");
+  // both). Company-wide roles have no branch.
+  if (body.role !== undefined && body.role !== roleOf(body.role)) {
+    throw new HttpError(400, "role must be staff, manager, top_management or admin", "BAD_ROLE");
   }
   const role = body.role !== undefined ? roleOf(body.role) : account.role;
   if (role !== account.role) {
@@ -718,8 +719,8 @@ r.patch("/users/:id", requireManager, async (c) => {
     patch.role = role;
     changes.push("role");
   }
-  const branchId = role === "admin" ? null : body.branchId !== undefined ? String(body.branchId) : account.branch_id;
-  if (role !== "admin" && !branchId) throw new HttpError(400, "Choose a branch", "BAD_BRANCH");
+  const branchId = companyRole(role) ? null : body.branchId !== undefined ? String(body.branchId) : account.branch_id;
+  if (!companyRole(role) && !branchId) throw new HttpError(400, "Choose a branch", "BAD_BRANCH");
   if (branchId !== account.branch_id) {
     if (branchId !== null) {
       const hasBranch = (l: { branch_id: string }[]) => l.some((b) => b.branch_id === branchId);

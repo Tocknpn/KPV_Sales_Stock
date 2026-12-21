@@ -155,6 +155,11 @@ export async function requireAuth(c: Context<{ Bindings: Env; Variables: { user:
     return c.json({ error: "Session expired, please log in again" }, 401);
   }
 
+  if (account.role === "top_management") {
+    const logout = c.req.method === "POST" && c.req.path === "/api/auth/logout";
+    const read = (c.req.method === "GET" || c.req.method === "HEAD") && managementRead.test(c.req.path);
+    if (!logout && !read) return c.json({ error: "View only", code: "ROLE_DENIED" }, 403);
+  }
   c.set("user", {
     accountId: account.id,
     displayName: account.display_name,
@@ -162,6 +167,13 @@ export async function requireAuth(c: Context<{ Bindings: Env; Variables: { user:
     branchId: account.branch_id,
   });
   await next();
+}
+
+// Fail closed for future endpoints, including new GETs under Settings.
+const managementRead = /^\/api\/(?:auth\/me|app-meta|dashboard|executive|report(?:\/grid)?|audit|stock\/(?:desks|calendar|desk\/[^/]+(?:\/print)?)|desks\/[^/]+\/(?:info|history)|documents(?:\/creators|\/(?:[^/]+\/)?print)?|skus|sku-(?:types|weights|units)|replenishment(?:\/rules)?)$/;
+
+export function canReadAllBranches(user: SessionUser) {
+  return user.role === "admin" || user.role === "top_management";
 }
 
 export async function requireAdmin(c: Context<{ Bindings: Env; Variables: { user: SessionUser } }>, next: Next) {
@@ -186,6 +198,6 @@ export function isManagerOf(user: SessionUser, branchId: string): boolean {
 // Helper for routes that let staff act on their own branch (or any branch
 // as admin): 403s on a branch mismatch rather than silently scoping.
 export function assertBranchAccess(user: SessionUser, branchId: string) {
-  if (user.role === "admin") return true;
+  if (canReadAllBranches(user)) return true;
   return user.branchId === branchId;
 }

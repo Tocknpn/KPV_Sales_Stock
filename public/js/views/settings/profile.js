@@ -3,11 +3,11 @@
 import { state, branchName } from "../../state.js";
 import { t } from "../../i18n.js";
 import { escapeHtml } from "../../util.js";
-import { isAdmin, roleLabelKey } from "../../session.js";
+import { canReadAllBranches, roleLabelKey } from "../../session.js";
 
 export function profileCardHtml(user = state.user) {
   const initials = (user?.displayName || "?").slice(0, 2).toUpperCase();
-  const where = user?.branchId ? branchName(user.branchId) : isAdmin(user) ? t("topbar.allBranches") : "";
+  const where = user?.branchId ? branchName(user.branchId) : canReadAllBranches(user) ? t("topbar.allBranches") : "";
   return `
     <div class="card p-5 text-center">
       <span class="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-brand-50 text-xl font-extrabold text-brand-700">${escapeHtml(initials)}</span>

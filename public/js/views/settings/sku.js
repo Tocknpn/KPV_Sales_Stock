@@ -3,7 +3,7 @@ import { toast, openSheet, closeSheet } from "../../ui.js";
 import { icon, escapeHtml, fmtInt, ICONS, toggleSwitch, debounce, reorderChip, fmtPlanLine } from "../../util.js";
 import { t, tf, productName } from "../../i18n.js";
 import { state } from "../../state.js";
-import { isAdmin } from "../../session.js";
+import { isAdmin, isViewOnly, canReadAllBranches } from "../../session.js";
 import { exportRowsToSheet, sheetRowsToImport, loadXlsx } from "../../sku-xlsx.js";
 import { groupSkusByType, skuSizeLabel, skuLabel, weightLabel, splitWeight, setSizeLabels } from "../../sku-groups.js";
 import { sizeBuilderHtml, mountSizeBuilder, partsOfSize } from "../../size-builder.js";
@@ -13,7 +13,7 @@ import { skeletonList } from "../../skeleton.js";
 // Every logged-in user runs their own branch: which SKUs it carries, its
 // min stock and lead time, and adding a SKU (decided 2026-11-17).
 const canEditCatalogue = () => isAdmin(state.user);
-const canEditBranch = () => !!state.user;
+const canEditBranch = () => !!state.user && !isViewOnly(state.user);
 const canEdit = canEditCatalogue;
 const typeLabel = (ty) => productName(ty.name_en, ty.name_lo);
 const num = (n) => String(Math.round(Number(n) * 1000) / 1000);
@@ -29,7 +29,7 @@ let skuSearchQuery = "";
 let adminBranch = null;
 const branchList = () => state.meta?.branches ?? [];
 function skuBranch() {
-  if (!isAdmin(state.user)) return state.user?.branchId ?? null;
+  if (!canReadAllBranches(state.user)) return state.user?.branchId ?? null;
   if (!adminBranch || !branchList().some((b) => b.branch_id === adminBranch)) adminBranch = branchList()[0]?.branch_id ?? null;
   return adminBranch;
 }
@@ -112,10 +112,10 @@ function typeRow(ty) {
   return `
     <div class="flex items-center gap-2.5 px-4 py-3">
       <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-600">${icon(ty.icon, "h-4 w-4")}</span>
-      <button data-edit-type="${ty.type_id}" class="min-w-0 flex-1 text-left">
+      <${isViewOnly(state.user) ? "div" : `button data-edit-type="${ty.type_id}"`} class="min-w-0 flex-1 text-left">
         <span class="block truncate text-xs font-bold text-gray-900">${escapeHtml(productName(ty.name_en, ty.name_lo))}</span>
         <span class="block text-[10px] text-gray-500">${ty.active ? t("settings.activeLabel") : t("settings.inactiveLabel")}</span>
-      </button>
+      </${isViewOnly(state.user) ? "div" : "button"}>
       ${canEdit() ? toggleSwitch(ty.active, `data-toggle-type="${ty.type_id}"`) : ""}
     </div>`;
 }
@@ -209,13 +209,13 @@ function unitRow(u, weights) {
   const managed = state.meta?.config?.stock_out_mode === 'company' && ['ບາດ','ສະຫຼຶງ','ຫຸນ'].includes(u.unit);
   return `
     <div class="flex items-center gap-2.5 px-4 py-3">
-      <button ${managed?'disabled':''} data-edit-unit="${escapeHtml(u.unit)}" class="flex min-w-0 flex-1 items-center gap-3 text-left">
+      <${isViewOnly(state.user) ? "div" : `button ${managed?'disabled':''} data-edit-unit="${escapeHtml(u.unit)}"`} class="flex min-w-0 flex-1 items-center gap-3 text-left">
         <span lang="lo" class="lao min-w-0 flex-1 truncate text-sm font-bold text-gray-900">${escapeHtml(u.unit)}</span>
         <span class="shrink-0 text-right">
           <span class="block text-xs font-bold tabular-nums text-gray-900">${num(u.gram_value)} ${t("settings.gramShort")}</span>
           <span class="block text-[10px] text-gray-500">${u.active ? escapeHtml(tf("settings.unitUsedBy", { n: used })) : t("settings.inactiveLabel")}</span>
         </span>
-      </button>
+      </${isViewOnly(state.user) ? "div" : "button"}>
       ${canEdit() && !managed ? toggleSwitch(u.active, `data-toggle-unit="${escapeHtml(u.unit)}" aria-label="${escapeHtml(u.unit)}"`) : ""}
     </div>`;
 }
@@ -288,7 +288,7 @@ function openUnitForm(existing, body, units, weights) {
 async function renderSkuTab(body) {
   const branchId = skuBranch();
   const [{ skus: allSkus }, { types }, { weights }, { units }, rules] = await Promise.all([
-    api.skus({ all: canEditCatalogue(), branchId }),
+    api.skus({ all: canReadAllBranches(state.user), branchId }),
     api.skuTypes(),
     api.skuWeights(),
     api.skuUnits(),
@@ -307,7 +307,7 @@ async function renderSkuTab(body) {
   body.innerHTML = `
     <div class="mb-1.5 flex items-center gap-1.5">
       ${
-        isAdmin(state.user)
+      canReadAllBranches(state.user)
           ? `<select id="sku-branch" lang="lo" aria-label="${t("settings.branchPick")}" class="chip min-h-0 w-auto max-w-[40%] shrink-0 truncate border-hairline bg-white text-[11px] font-bold text-gray-900">
         ${branchList().map((b) => `<option value="${escapeHtml(b.branch_id)}" ${b.branch_id === branchId ? "selected" : ""}>${escapeHtml(productName(b.name_en, b.name_lo))}</option>`).join("")}
       </select>`
@@ -543,12 +543,12 @@ function skuRow(s) {
   return `
     <div class="flex items-center gap-2.5 px-4 py-3">
       <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-600">${icon(s.icon, "h-4 w-4")}</span>
-      <button data-edit-sku="${s.sku_id}" class="min-w-0 flex-1 text-left">
+      <${isViewOnly(state.user) ? "div" : `button data-edit-sku="${s.sku_id}"`} class="min-w-0 flex-1 text-left">
         <span lang="lo" class="lao block truncate text-xs font-bold text-gray-900">${escapeHtml(productName(s.name_en, s.name_lo))}</span>
         ${s.detail ? `<span lang="lo" class="lao block truncate text-[10px] text-gray-500">${escapeHtml(s.detail)}</span>` : ""}
         <span class="block text-[10px] text-gray-500">${escapeHtml(subtitle)}${s.active ? "" : ` · ${t("settings.inactiveLabel")}`}${s.carried === false ? ` · ${t("settings.notCarried")}` : ""}</span>
         ${badge}
-      </button>
+      </${isViewOnly(state.user) ? "div" : "button"}>
       ${canEditBranch() && s.carried !== null && s.carried !== undefined ? toggleSwitch(s.carried, `data-carried-sku="${s.sku_id}" aria-label="${escapeHtml(t("settings.carried"))}"`) : ""}
     </div>`;
 }

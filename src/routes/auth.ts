@@ -1,7 +1,7 @@
 // Login, session and the public data the login screen needs.
 import { newRouter, readBody, HttpError, storeFor } from "../app";
 import { getStore } from "../store";
-import { verifyPassword, normalizeUsername, signToken, requireAuth, authSecret, MAX_FAILED_LOGINS, LOCK_MINUTES } from "../auth";
+import { canReadAllBranches, verifyPassword, normalizeUsername, signToken, requireAuth, authSecret, MAX_FAILED_LOGINS, LOCK_MINUTES } from "../auth";
 import { businessDate, isLive } from "../time";
 import { seedBlocked } from "../dataMode";
 import { resolveGoldPrice } from "../goldPrice";
@@ -93,7 +93,7 @@ r.get("/app-meta", requireAuth, async (c) => {
   const user = c.get("user");
   const [branches, desks, config, goldRow, weights] = await Promise.all([store.branches(), store.desks(), store.config(), store.goldPrice(), store.skuWeights()]);
   const today = businessDate(c.env);
-  const mine = <T extends { branch_id: string }>(rows: T[]) => (user.role !== "admin" ? rows.filter((x) => x.branch_id === user.branchId) : rows);
+  const mine = <T extends { branch_id: string }>(rows: T[]) => (canReadAllBranches(user) ? rows : rows.filter((x) => x.branch_id === user.branchId));
   return c.json({ branches: mine(branches), desks: mine(desks), config, gold: resolveGoldPrice(goldRow, config, today), today, live: isLive(c.env), user,
     // Size labels ("8 ບາດ") for every SKU line in the app.
     weights: weights.map((w) => ({ weight_id: w.weight_id, name_en: w.name_en, gram_value: w.gram_value })) });

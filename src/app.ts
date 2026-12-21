@@ -4,7 +4,7 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Desk, DeskDay, Env, SessionUser } from "./types";
 import { getStore, type Store } from "./store";
-import { assertBranchAccess } from "./auth";
+import { assertBranchAccess, canReadAllBranches } from "./auth";
 import { addDays, isLive, isValidDate } from "./time";
 import { cachedStore, listHaving } from "./cachedStore";
 import { dataMode } from "./dataMode";
@@ -77,7 +77,7 @@ export async function readBody(c: Ctx): Promise<Record<string, any>> {
 // Staff and branch managers only ever see their own branch; admins see whatever branchId
 // (or none, for "all branches") they ask for.
 export function scopeBranch(user: SessionUser, requestedBranchId: string | undefined) {
-  return user.role !== "admin" ? user.branchId ?? undefined : requestedBranchId;
+  return canReadAllBranches(user) ? requestedBranchId : user.branchId ?? undefined;
 }
 
 // The branches a per-branch write goes to (reorder values, carries switch, import).

@@ -2,7 +2,7 @@ import { t, tf, getLang, setLang } from "../../i18n.js";
 import { api } from "../../api.js";
 import { state } from "../../state.js";
 import { fmtInt, fmtLaosStamp, escapeHtml, SHOW_VALUE } from "../../util.js";
-import { isAdmin, isManager, clearSession } from "../../session.js";
+import { isAdmin, isManager, isViewOnly, clearSession } from "../../session.js";
 import { renderSku } from "./sku.js";
 import { renderConverter } from './converter.js';
 import { go, pathFor, backTo } from "../../router.js";
@@ -20,6 +20,7 @@ const MENU = [
 // Hidden since 2026-11-17: Replenishment (now inside SKU setting), Stock-out
 // mode (fixed to the full layout) and Closed days (views kept, not listed).
 const visibleMenu = () => MENU.filter((m) =>
+  isViewOnly(state.user) ? ["sku", "converter", "audit"].includes(m.id) :
   (m.id !== 'converter' || state.meta?.config?.stock_out_mode === 'company') &&
   (!m.managerOnly || isManager(state.user)) && (!m.adminOnly || isAdmin(state.user)));
 
@@ -126,6 +127,7 @@ function renderMenu(root) {
     window.location.reload();
   });
 
+  if (isViewOnly(state.user)) return;
   api
     .about()
     .then((about) => {

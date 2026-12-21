@@ -571,7 +571,7 @@ export async function deskDetail(c: Ctx, store: Store, user: SessionUser, deskId
     incoming: incoming
       .filter((t) => t.sent_date <= date)
       .map((t) => ({ id: t.id, kind: t.kind, sku_id: t.sku_id, name_en: skuName(t.sku_id), qty: t.qty, from: deskName(t.from_desk_id), sent_date: t.sent_date })),
-    moves,
+    moves: user.role === "top_management" ? moves.map((move) => ({ ...move, canUndo: false })) : moves,
     outgoing: outgoing
       .filter((t) => t.status !== "cancelled")
       .map((t) => ({ id: t.id, kind: t.kind, sku_id: t.sku_id, name_en: skuName(t.sku_id), qty: t.qty, to: deskName(t.to_desk_id), status: t.status })),

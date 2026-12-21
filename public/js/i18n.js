@@ -446,6 +446,7 @@ const DICT = {
     "settings.staffSectionTitle": "ບັນຊີພະນັກງານ",
     "settings.admins": "ແອດມິນ",
     "settings.staffRole": "ພະນັກງານ",
+    "settings.topManagement": "ຜູ້ບໍລິຫານລະດັບສູງ",
     "settings.managerRole": "Sales Sup",
     "users.hintManager": "ເພີ່ມພະນັກງານໃນສາຂາຂອງທ່ານ. ກົດຊື່ພະນັກງານ ເພື່ອກຳນົດຕູ້ຫຼັກ ຫຼື ປົດລັອກບັນຊີທີ່ຖືກລັອກ",
 
@@ -1474,6 +1475,7 @@ const DICT = {
     "settings.staffSectionTitle": "Staff Accounts",
     "settings.admins": "Admins",
     "settings.staffRole": "Staff",
+    "settings.topManagement": "Top Management",
     "settings.managerRole": "Sales Sup",
     "users.hintManager": "Add staff to your branch. Tap a person to set their main cases, or to unlock a locked account",
 

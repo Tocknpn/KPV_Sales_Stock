@@ -4,7 +4,7 @@ import { toast, toastAction, openSheet, closeSheet, openActionSheet } from "../u
 import { fmtBaht, fmtGram, fmtInt, fmtDate, escapeHtml, fmtClock, fmtLaosStamp, laosDateOf, flameIcon, SHOW_VALUE } from "../util.js";
 import { t, tf } from "../i18n.js";
 import { renderCalendar } from "../calendar.js";
-import { isAdmin, isManager } from "../session.js";
+import { canReadAllBranches, isManager, isViewOnly } from "../session.js";
 import { mountDay, unmountDay, showDayShell } from "./day/index.js";
 import { go, pathFor, backTo } from "../router.js";
 import { renderSkuPickerInto, openingRowsHtml, bindOpeningInputs } from "./sku-picker.js";
@@ -31,7 +31,7 @@ export async function mountStock(route = {}) {
   await refreshCards();
   if (!deskId) return;
   const card = currentCards.find((d) => d.desk_id === deskId);
-  const view = route.params?.view === "1";
+  const view = isViewOnly(state.user) || route.params?.view === "1";
   // ?draft=1: the URL of a ① tap. Re-opening it asks the server for the draft
   // again (nothing was written), so a refresh or Back/Forward lands on it.
   const draft = route.params?.draft === "1" && !view;
@@ -44,7 +44,7 @@ export async function mountStock(route = {}) {
 
 function renderTopbar() {
   const branches = state.meta.branches;
-  const admin = isAdmin(state.user);
+  const admin = canReadAllBranches(state.user);
   const el = document.getElementById("topbar-slot");
   const caret = `<svg class="h-3 w-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M6 9l6 6 6-6"/></svg>`;
   // Keep the date and branch together even when the badges wrap.
@@ -265,6 +265,7 @@ function renderBody(desks, summary) {
 // above the bottom nav near the Settings gear instead of scrolling with the
 // case list. app.js calls unmountStock() before mounting any other view.
 function renderFab() {
+  if (isViewOnly(state.user)) return hideFab();
   let host = document.getElementById("fab-new-case");
   if (!host) {
     host = document.createElement("div");
@@ -321,6 +322,7 @@ function statusIconHtml(badge) {
 // The two share the card's width; the label sits in its own span so a long
 // one ("Go to 18th Nov") ends in "…" instead of being cut off.
 function stepButton(step, stepState, label) {
+  if (isViewOnly(state.user)) return "";
   if (stepState === "active") return `<button data-step="${step}" title="${escapeHtml(label)}" class="btn-primary min-w-0 overflow-hidden px-1.5 py-2 text-[11px]"><span class="min-w-0 truncate">${escapeHtml(label)}</span></button>`;
   const text = `${label}${stepState === "done" ? " ✓" : ""}`;
   return `<button data-step="${step}" disabled aria-disabled="true" title="${escapeHtml(text)}" class="btn-secondary min-w-0 cursor-not-allowed overflow-hidden bg-gray-100 px-1.5 py-2 text-[11px] text-gray-400"><span class="min-w-0 truncate">${escapeHtml(text)}</span></button>`;
@@ -517,6 +519,10 @@ export async function openDeskDay(deskId, date) {
 // view: opened from the card body: the same day screen, read-only, no footer.
 // draft: ① tapped: read-only, with Confirm / Back out; nothing exists yet.
 async function openDeskDetail(deskCard, { fromRoute = false, tab, detail, view = false, draft = false } = {}) {
+  if (isViewOnly(state.user)) {
+    view = true;
+    draft = false;
+  }
   if (deskCard.status === "not_started" && !detail && !view && !draft) return handleCardAction(deskCard);
   if (!fromRoute) {
     rememberListScroll();
